@@ -3,6 +3,10 @@ This script is designed to detect potato plants and weeds in a given video
 using the YOLO model and OpenCV. The detected potato plants are highlighted
 with blue boxes, while the detected weeds are highlighted with red boxes and
 marked with a laser dot.
+
+Safety features: Detects humans and animals (dogs, cats, horses, sheep, cows,
+elephants, bears, zebras, giraffes) and automatically deactivates the laser
+system when any protected entity is detected in the frame.
 """
 
 import time
@@ -12,7 +16,14 @@ from ultralytics import YOLO
 
 # 1. Load models
 model = YOLO('best.pt')  # Custom model for potato/weed detection
-human_detector = YOLO('yolov8n.pt')  # Pre-trained model for human detection
+# Pre-trained model for human and animal detection
+safety_detector = YOLO('yolov8n.pt')
+
+# Define protected animal classes (YOLO class names)
+PROTECTED_ENTITIES = {
+    'person', 'dog', 'cat', 'horse', 'sheep', 'cow',
+    'elephant', 'bear', 'zebra', 'giraffe', 'teddy bear'
+}
 
 # 2. Open video file (replace with your video path, or use 0 for webcam)
 # VIDEO_PATH = 'testing_files/mudeli-treenimine.mp4'
@@ -38,20 +49,22 @@ while cap.isOpened():
 
     start_time = time.time()
 
-    # --- HUMAN DETECTION FOR SAFETY ---
-    human_results = human_detector(frame, conf=0.5, verbose=False)[0]
-    human_detected = False
+    # --- SAFETY DETECTION (HUMANS AND ANIMALS) ---
+    safety_results = safety_detector(frame, conf=0.5, verbose=False)[0]
+    danger_detected = False
+    detected_entities = []
 
-    for box in human_results.boxes:
+    for box in safety_results.boxes:
         class_id = int(box.cls[0])
-        label = human_detector.names[class_id]
+        label = safety_detector.names[class_id]
 
-        if label.lower() == 'person':
-            human_detected = True
+        if label.lower() in PROTECTED_ENTITIES:
+            danger_detected = True
+            detected_entities.append(label)
             x1, y1, x2, y2 = map(int, box.xyxy[0])
-            # Draw yellow box around detected human
+            # Draw yellow box around detected entity
             cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 255), 3)
-            cv2.putText(frame, "HUMAN DETECTED", (x1, y1-10),
+            cv2.putText(frame, f"{label.upper()} DETECTED", (x1, y1-10),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
 
     # --- YOUR OPTIMIZED LOGIC ---
@@ -106,13 +119,13 @@ while cap.isOpened():
                     inside_potato = True
                     break
 
-            if not inside_potato and not human_detected:
-                # Only activate laser targeting if NO human detected
+            if not inside_potato and not danger_detected:
+                # Only activate laser targeting if NO humans or animals detected
                 cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 0, 255), 1)
                 cv2.circle(frame, (cX_global, cY_global), 3, (0, 0, 255), -1)
 
-    # Display large warning if human detected
-    if human_detected:
+    # Display large warning if human or animal detected
+    if danger_detected:
         h, w = frame.shape[:2]
         # Semi-transparent red overlay
         overlay = frame.copy()
@@ -123,8 +136,12 @@ while cap.isOpened():
         warning_text = "!!! LASER SYSTEM DEACTIVATED !!!"
         cv2.putText(frame, warning_text, (50, 60),
                     cv2.FONT_HERSHEY_DUPLEX, 1.5, (0, 255, 255), 4)
-        cv2.putText(frame, "HUMAN IN DETECTION ZONE", (50, 110),
-                    cv2.FONT_HERSHEY_DUPLEX, 1.2, (255, 255, 255), 3)
+
+        # Display detected entities
+        entities_text = ", ".join(set(detected_entities)).upper()
+        detection_msg = f"PROTECTED ENTITY: {entities_text}"
+        cv2.putText(frame, detection_msg, (50, 110),
+                    cv2.FONT_HERSHEY_DUPLEX, 1.0, (255, 255, 255), 3)
 
     # Calculating FPS and displaying it on the frame
     fps = 1 / (time.time() - start_time)
