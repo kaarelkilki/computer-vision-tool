@@ -6,12 +6,13 @@ This repository contains the computer vision system for an autonomous weed-killi
 
 ## 🎯 Thesis Objective
 
-The main goal of this thesis is to develop an intelligent agricultural robot capable of:
+The main goal of this thesis is to develop an intelligent agricultural module capable of:
 
 - Identifying and classifying potato plants vs. weeds in field conditions
 - Precisely targeting weeds with laser systems for chemical-free weed control
-- Operating autonomously in real agricultural environments
+- Operating autonomously in real agricultural environments and systems
 - Contributing to sustainable farming practices through selective weed elimination
+- Shutting down laser targeting in case of human or animal in sight
 
 ## 🔧 Technical Approach
 
@@ -31,16 +32,23 @@ The system employs a two-stage detection pipeline:
 - Visual feedback with color-coded detection boxes:
   - **Blue boxes**: Potato plants (protected)
   - **Red boxes with laser dots**: Weeds (targets)
+- **Safety System**: Automatic laser deactivation when humans or animals are detected
+  - Monitors for: humans, dogs, cats, horses, sheep, cows, elephants, bears, zebras, giraffes
+  - Real-time safety status displayed on screen
+  - Prevents accidental targeting of protected entities
 
 ## 📁 Repository Structure
 
 ```
 computer-vision-tool/
 ├── best.pt                    # Trained YOLOv8 model for potato plant detection
-├── classify_and_target.py     # Main classification script for images
-├── detect_greenery.py         # OpenCV-based green area detection
-├── detect_video.py            # Video processing pipeline
+├── yolov8n.pt                 # Pre-trained YOLOv8 model for human/animal detection
+├── detect_video.py            # Main video processing pipeline with safety features
+├── convert.py                 # TensorRT conversion script for Jetson deployment
 ├── testing_files/             # Sample images and videos for testing
+├── old_files/                 # Previous versions and deprecated scripts
+│   ├── classify_and_target.py
+│   └── detect_greenery.py
 └── README.md                  # This file
 ```
 
@@ -63,40 +71,53 @@ cd computer-vision-tool
 2. Install required dependencies:
 
 ```bash
-pip install ultralytics opencv-python numpy
+pip install ultralytics opencv-python numpy torch
 ```
 
-3. Ensure the trained model file `best.pt` is in the root directory.
+3. Ensure both model files are in the root directory:
+   - `best.pt` - Custom trained model for potato plant detection
+   - `yolov8n.pt` - Pre-trained model for safety system (human/animal detection)
 
 ## 💻 Usage
 
-### Image Processing
+### Video Processing (Main Script)
 
-Process a single image to detect potato plants and weeds:
-
-```bash
-python classify_and_target.py
-```
-
-The script will:
-
-- Load the image from `testing_files/my_image_from_field.jpg`
-- Detect potato plants using YOLO
-- Identify weeds using differential detection
-- Display results with color-coded bounding boxes
-
-### Video Processing
-
-Process video footage for real-time detection:
+Process video footage for real-time detection with safety features:
 
 ```bash
 python detect_video.py
 ```
 
-Features:
+**Features:**
 
-- Processes video frame-by-frame
+- Processes video frame-by-frame with dual YOLO models
+- Automatic safety system monitoring for humans and animals
+- Visual laser status indicator (green = safe, red = deactivated)
 - Press 'q' to exit the video window
+
+**Customization:**
+Edit the `VIDEO_PATH` variable in `detect_video.py` to process different videos:
+
+```python
+VIDEO_PATH = 'testing_files/your-video.mp4'  # Or use 0 for webcam
+```
+
+### TensorRT Conversion for Jetson Deployment
+
+Convert models to TensorRT format for optimized performance on NVIDIA Jetson devices:
+
+```bash
+python convert.py
+```
+
+**Note:** TensorRT conversion requires CUDA. On Windows systems without CUDA, the script will provide instructions for running on Jetson hardware.
+
+### Legacy Scripts
+
+Previous versions of the classification system are available in the `old_files/` directory:
+
+- `classify_and_target.py` - Image-based classification
+- `detect_greenery.py` - OpenCV green area detection
 - Default video path: `testing_files/mudeli-treenimine.mp4`
 
 ### Green Area Detection (Testing)
