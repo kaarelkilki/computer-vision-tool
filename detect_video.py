@@ -27,7 +27,8 @@ PROTECTED_ENTITIES = {
 
 # 2. Open video file (replace with your video path, or use 0 for webcam)
 # VIDEO_PATH = 'testing_files/mudeli-treenimine.mp4'
-VIDEO_PATH = 'testing_files/human-video.mp4'  # For testing human detection
+# For testing human detection
+VIDEO_PATH = 'testing_files/algoritmi-valideerimine.mp4'
 cap = cv2.VideoCapture(VIDEO_PATH)
 
 # Check if video opened successfully
@@ -35,8 +36,9 @@ if not cap.isOpened():
     print("Error: Could not open video file.")
     exit()
 
-lower_green = np.array([25, 30, 30])
-upper_green = np.array([90, 255, 255])
+# Pixels brighter than this value are treated as vegetation candidates.
+# Tune this value to the camera and lighting (0-255).
+MIN_PLANT_BRIGHTNESS = 100
 kernel = np.ones((3, 3), np.uint8)
 
 print("Processing started. Press 'q' to close the window...")
@@ -46,6 +48,12 @@ while cap.isOpened():
     if not ret:
         print("End of video or cannot read the frame.")
         break
+
+    if frame.ndim == 2:
+        gray = frame
+        frame = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+    else:
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
     start_time = time.time()
 
@@ -67,9 +75,6 @@ while cap.isOpened():
             cv2.putText(frame, f"{label.upper()} DETECTED", (x1, y1-10),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
 
-    # --- YOUR OPTIMIZED LOGIC ---
-    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-
     # YOLO detection on the frame
     yolo_results = model(frame, conf=0.25, verbose=False)[0]
 
@@ -85,9 +90,10 @@ while cap.isOpened():
             cv2.putText(frame, "POTATO", (x1, y1-5),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 0), 2)
 
-    # OpenCV mask
-    mask = cv2.inRange(hsv, lower_green, upper_green)
-    mask_cleaned = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+    # In a monochrome stream, use brightness instead of HSV color.
+    _, mask_cleaned = cv2.threshold(
+        gray, MIN_PLANT_BRIGHTNESS, 255, cv2.THRESH_BINARY)
+    mask_cleaned = cv2.morphologyEx(mask_cleaned, cv2.MORPH_OPEN, kernel)
     contours, _ = cv2.findContours(
         mask_cleaned, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
