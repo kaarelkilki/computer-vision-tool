@@ -19,8 +19,8 @@ The main goal of this thesis is to develop an intelligent agricultural module ca
 The system employs a two-stage detection pipeline:
 
 1. **YOLO-based Classification**: A custom-trained YOLOv8 model (`best.pt`) identifies potato plants with high accuracy
-2. **HSV Color Filtering**: OpenCV processes HSV color space to detect all green vegetation
-3. **Differential Detection**: By comparing YOLO detections with all green areas, the system identifies weeds as green objects not classified as potato plants
+2. **Brightness Filtering**: OpenCV finds bright areas in grayscale images as vegetation candidates
+3. **Differential Detection**: The system marks candidates outside potato bounding boxes as possible weeds
 4. **Target Marking**: Detected weeds are marked with virtual laser dots, indicating precise targeting coordinates for the laser elimination system
 
 ### Key Features
@@ -32,10 +32,13 @@ The system employs a two-stage detection pipeline:
 - Visual feedback with color-coded detection boxes:
   - **Blue boxes**: Potato plants (protected)
   - **Red boxes with laser dots**: Weeds (targets)
-- **Safety System**: Automatic laser deactivation when humans or animals are detected
+- **Visual warning**: Suppresses target markers when listed humans or animals are detected
   - Monitors for: humans, dogs, cats, horses, sheep, cows, elephants, bears, zebras, giraffes
-  - Real-time safety status displayed on screen
-  - Prevents accidental targeting of protected entities
+  - Warning displayed on screen when a listed entity is detected
+  - This is not a safety interlock and cannot guarantee detection
+
+The script draws markers only; it does not control or deactivate a laser. Do not
+rely on these detections to protect people or animals.
 
 ## 📁 Repository Structure
 
@@ -43,7 +46,7 @@ The system employs a two-stage detection pipeline:
 computer-vision-tool/
 ├── best.pt                    # Trained YOLOv8 model for potato plant detection
 ├── yolov8n.pt                 # Pre-trained YOLOv8 model for human/animal detection
-├── detect_video.py            # Main video processing pipeline with safety features
+├── detect_video.py            # Main video processing pipeline with visual warnings
 ├── convert.py                 # TensorRT conversion script for Jetson deployment
 ├── testing_files/             # Sample images and videos for testing
 ├── old_files/                 # Previous versions and deprecated scripts
@@ -61,6 +64,26 @@ computer-vision-tool/
 
 ### Setup
 
+#### Jetson Orin Nano (JetPack 7)
+
+The following creates a project-local environment with CUDA-enabled PyTorch and
+OpenCV 4 (OpenCV 5 does not provide the `groupRectangles` API used here):
+
+```bash
+sudo apt install python3.12-venv
+python3 -m venv .venv
+.venv/bin/python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+.venv/bin/python -m pip install 'opencv-python>=4.6,<5' ultralytics
+.venv/bin/python -c "import torch; print('CUDA available:', torch.cuda.is_available())"
+```
+
+On the tested Jetson, PyTorch 2.14.1+cu130 warns that its published CUDA
+build does not support Orin's compute capability, although both models ran
+on CUDA for a single frame. Do not treat this as verified GPU compatibility
+or sustained operation.
+
+#### General setup
+
 1. Clone the repository:
 
 ```bash
@@ -68,39 +91,42 @@ git clone https://github.com/kaarelkilki/computer-vision-tool.git
 cd computer-vision-tool
 ```
 
-2. Install required dependencies:
+2. Create an environment and install required dependencies:
 
 ```bash
-pip install ultralytics opencv-python numpy torch
+python3 -m venv .venv
+.venv/bin/python -m pip install 'opencv-python>=4.6,<5' ultralytics
 ```
 
 3. Ensure both model files are in the root directory:
    - `best.pt` - Custom trained model for potato plant detection
-   - `yolov8n.pt` - Pre-trained model for safety system (human/animal detection)
+   - `yolov8n.pt` - Pre-trained model for human/animal detection
 
 ## 💻 Usage
 
 ### Video Processing (Main Script)
 
-Process video footage for real-time detection with safety features:
+Process video footage with visual warnings:
 
 ```bash
-python detect_video.py
+.venv/bin/python detect_video.py
 ```
+
+The default source is camera index `0`. To select another camera or a video:
+
+```bash
+.venv/bin/python detect_video.py --source 1
+.venv/bin/python detect_video.py --source /path/to/video.mp4
+```
+
+On Linux, `ls -l /dev/v4l/by-id/` lists stable camera device paths, which can
+also be passed to `--source`. A desktop display is needed for the OpenCV window.
 
 **Features:**
 
 - Processes video frame-by-frame with dual YOLO models
-- Automatic safety system monitoring for humans and animals
-- Visual laser status indicator (green = safe, red = deactivated)
+- Visual warning when a listed human or animal is detected
 - Press 'q' to exit the video window
-
-**Customization:**
-Edit the `VIDEO_PATH` variable in `detect_video.py` to process different videos:
-
-```python
-VIDEO_PATH = 'testing_files/your-video.mp4'  # Or use 0 for webcam
-```
 
 ### TensorRT Conversion for Jetson Deployment
 
@@ -141,14 +167,14 @@ yolo_results = model(image, conf=0.25, verbose=False)[0]
 - Increase for fewer false positives
 - Decrease for higher sensitivity
 
-**HSV Green Range** (all scripts):
+**Minimum Brightness** (`detect_video.py`):
 
 ```python
-lower_green = np.array([25, 30, 30])
-upper_green = np.array([90, 255, 255])
+MIN_PLANT_BRIGHTNESS = 100
 ```
 
-- Adjust based on lighting conditions and plant maturity
+- Adjust based on camera and lighting conditions; bright areas are not
+  necessarily vegetation.
 
 **Minimum Contour Area** (`detect_greenery.py`):
 

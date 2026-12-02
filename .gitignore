@@ -2,3 +2,4 @@ testing_files/
 .pylintrc
 __pycache__/
 *.pyc
+.venv/

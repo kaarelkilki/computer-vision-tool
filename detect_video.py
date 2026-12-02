@@ -4,11 +4,11 @@ using the YOLO model and OpenCV. The detected potato plants are highlighted
 with blue boxes, while the detected weeds are highlighted with red boxes and
 marked with a laser dot.
 
-Safety features: Detects humans and animals (dogs, cats, horses, sheep, cows,
-elephants, bears, zebras, giraffes) and automatically deactivates the laser
-system when any protected entity is detected in the frame.
+Visual warnings: suppresses target markers when listed people or animals are
+detected. This script does not control a laser or provide a safety interlock.
 """
 
+import argparse
 import time
 import cv2
 import numpy as np
@@ -25,16 +25,23 @@ PROTECTED_ENTITIES = {
     'elephant', 'bear', 'zebra', 'giraffe', 'teddy bear'
 }
 
-# 2. Open video file (replace with your video path, or use 0 for webcam)
-# VIDEO_PATH = 'testing_files/mudeli-treenimine.mp4'
-# For testing human detection
-VIDEO_PATH = 'testing_files/algoritmi-valideerimine.mp4'
-cap = cv2.VideoCapture(VIDEO_PATH)
+# 2. Open a camera index, device path, or video file.
+parser = argparse.ArgumentParser(description="Detect plants in a video stream.")
+parser.add_argument("--source", default="0", help="Camera index, device path, or video file (default: 0)")
+source = parser.parse_args().source
+source = int(source) if source.isdecimal() else source
+if isinstance(source, int) or (isinstance(source, str) and source.startswith("/dev/")):
+    cap = cv2.VideoCapture(source, cv2.CAP_V4L2)
+    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    cap.set(cv2.CAP_PROP_FPS, 30)
+else:
+    cap = cv2.VideoCapture(source)
 
 # Check if video opened successfully
 if not cap.isOpened():
-    print("Error: Could not open video file.")
-    exit()
+    raise SystemExit(f"Error: Could not open video source {source!r}.")
 
 # Pixels brighter than this value are treated as vegetation candidates.
 # Tune this value to the camera and lighting (0-255).
@@ -126,7 +133,6 @@ while cap.isOpened():
                     break
 
             if not inside_potato and not danger_detected:
-                # Only activate laser targeting if NO humans or animals detected
                 cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 0, 255), 1)
                 cv2.circle(frame, (cX_global, cY_global), 3, (0, 0, 255), -1)
 
@@ -139,7 +145,7 @@ while cap.isOpened():
         cv2.addWeighted(overlay, 0.6, frame, 0.4, 0, frame)
 
         # Large warning text
-        warning_text = "!!! LASER SYSTEM DEACTIVATED !!!"
+        warning_text = "!!! PROTECTED ENTITY DETECTED !!!"
         cv2.putText(frame, warning_text, (50, 60),
                     cv2.FONT_HERSHEY_DUPLEX, 1.5, (0, 255, 255), 4)
 
