@@ -128,6 +128,46 @@ also be passed to `--source`. A desktop display is needed for the OpenCV window.
 - Visual warning when a listed human or animal is detected
 - Press 'q' to exit the video window
 
+### Manual distance logging
+
+This optional prototype measures the distance between two manually selected
+points. It does not detect a laser spot, control the Arduino, or activate a
+laser. Test with the laser disconnected and a safe visible marker.
+
+1. Make a rectangle of four visible points on a flat calibration sheet. Measure
+   the horizontal and vertical distances **between the point centres** in
+   millimetres. Place the sheet at the height of the points to be measured.
+2. Start the program with those measurements, for example:
+
+   ```bash
+   .venv/bin/python detect_video.py --measure --calibration-width-mm 180 --calibration-height-mm 260
+   ```
+
+   Replace the example dimensions with your own. Use `--source` as usual and
+   optionally `--measurement-csv /path/to/measurements.csv` to choose the log.
+3. With the calibration sheet visible, press `c` in the video window. On the
+   frozen, unannotated image, click the four points in this order: top-left,
+   top-right, bottom-right, bottom-left. Press Escape to cancel. Starting a new
+   calibration clears the previous one, even if cancelled or invalid.
+4. Remove the sheet without changing the camera's height or orientation. Press
+   `m` to freeze a frame, then click the weed centre and the observed marker
+   centre. Each completed measurement is appended to the CSV and its distance
+   is printed. Press Escape to cancel; `q` exits the video.
+
+The CSV records the image coordinates, calibrated plane coordinates,
+calibration points and dimensions, frame number, source, UTC capture time and
+distance. It does not save images. The centre and marker are selected manually;
+the log does not independently verify a hit or the detection. Frame timestamps
+are capture times, not necessarily event times.
+
+The calculation assumes that the selected points lie on the same flat plane as
+the calibration points and that the camera pose and lens settings do not change.
+Recalibrate after changes to height, tilt, focus or zoom. Lens distortion,
+uneven soil, clicking error and extrapolation beyond the calibration rectangle
+can introduce significant error; validate against independent known distances
+before using the results in a thesis. Calibration is kept only until the program
+exits.
+
 ### TensorRT Conversion for Jetson Deployment
 
 Convert models to TensorRT format for optimized performance on NVIDIA Jetson devices:

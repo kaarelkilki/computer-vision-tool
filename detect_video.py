@@ -10,9 +10,18 @@ detected. This script does not control a laser or provide a safety interlock.
 
 import argparse
 import time
+from datetime import datetime, timezone
 import cv2
 import numpy as np
 from ultralytics import YOLO
+from measurement import ManualMeasurement
+
+
+def positive_float(value):
+    number = float(value)
+    if not np.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError("must be a finite positive number")
+    return number
 
 # 1. Load models
 model = YOLO('best.pt')  # Custom model for potato/weed detection
@@ -28,8 +37,17 @@ PROTECTED_ENTITIES = {
 # 2. Open a camera index, device path, or video file.
 parser = argparse.ArgumentParser(description="Detect plants in a video stream.")
 parser.add_argument("--source", default="0", help="Camera index, device path, or video file (default: 0)")
-source = parser.parse_args().source
+parser.add_argument("--measure", action="store_true", help="Enable manual distance measurements")
+parser.add_argument("--calibration-width-mm", type=positive_float, help="Distance between calibration points horizontally")
+parser.add_argument("--calibration-height-mm", type=positive_float, help="Distance between calibration points vertically")
+parser.add_argument("--measurement-csv", default="measurements.csv", help="CSV file for measurements")
+args = parser.parse_args()
+if args.measure and (args.calibration_width_mm is None or args.calibration_height_mm is None):
+    parser.error("--measure requires --calibration-width-mm and --calibration-height-mm")
+source = args.source
 source = int(source) if source.isdecimal() else source
+measurement = (ManualMeasurement(args.calibration_width_mm, args.calibration_height_mm,
+                                 args.measurement_csv, source) if args.measure else None)
 if isinstance(source, int) or (isinstance(source, str) and source.startswith("/dev/")):
     cap = cv2.VideoCapture(source, cv2.CAP_V4L2)
     cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
@@ -49,12 +67,17 @@ MIN_PLANT_BRIGHTNESS = 100
 kernel = np.ones((3, 3), np.uint8)
 
 print("Processing started. Press 'q' to close the window...")
+if measurement:
+    print("Press 'c' to calibrate or 'm' to measure on the current frame.")
 
+frame_number = 0
 while cap.isOpened():
     ret, frame = cap.read()
     if not ret:
         print("End of video or cannot read the frame.")
         break
+    frame_number += 1
+    captured_at = datetime.now(timezone.utc)
 
     if frame.ndim == 2:
         gray = frame
@@ -62,6 +85,7 @@ while cap.isOpened():
     else:
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
+    measurement_frame = frame.copy() if measurement else None
     start_time = time.time()
 
     # --- SAFETY DETECTION (HUMANS AND ANIMALS) ---
@@ -164,8 +188,13 @@ while cap.isOpened():
     cv2.imshow('Real-time Weed Control', frame)
 
     # Press 'q' key to manually close the video
-    if cv2.waitKey(1) & 0xFF == ord('q'):
+    key = cv2.waitKey(1) & 0xFF
+    if key == ord('q'):
         break
+    if measurement and key == ord('c'):
+        measurement.calibrate(measurement_frame)
+    elif measurement and key == ord('m'):
+        measurement.measure(measurement_frame, frame_number, captured_at)
 
 cap.release()
 cv2.destroyAllWindows()
