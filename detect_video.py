@@ -24,9 +24,9 @@ def positive_float(value):
     return number
 
 # 1. Load models
-model = YOLO('best.pt')  # Custom model for potato/weed detection
+model = YOLO('best.engine')  # Custom model for potato/weed detection
 # Pre-trained model for human and animal detection
-safety_detector = YOLO('yolov8n.pt')
+safety_detector = YOLO('yolov8n.engine')
 
 # Define protected animal classes (YOLO class names)
 PROTECTED_ENTITIES = {
