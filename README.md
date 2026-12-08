@@ -295,3 +295,18 @@ For questions or collaboration opportunities:
 ---
 
 **⚠️ Safety Notice**: This system is designed for agricultural automation. Proper safety protocols must be followed when integrating with laser systems. Laser operation should comply with local safety regulations and include appropriate safeguards.
+
+## 🎯 Laser accuracy tests
+
+Requires `pip install pyserial` and `servoAndLaser.ino` on the Arduino:
+
+```bash
+python detect_video.py --measure --calibration-width-mm 232 --calibration-height-mm 117 \
+    --laser-port /dev/ttyACM0
+```
+
+1. `c` – calibrate the camera plane (four clicks).
+2. `k` – find the killzone: the servo fires the laser at each `--sweep-angles` angle; click each laser spot. The fitted killzone line is drawn on the video.
+3. `t` – arm the test. When a detected weed reaches the killzone (within `--killzone-tolerance-px`), the servo aims at it, the laser fires, the frame freezes and you click the laser spot. The error to the weed centre is appended to `--laser-csv` (`laser_tests.csv`) and the test disarms; press `t` again for the next weed.
+
+No target is fired while a protected entity is detected. This is a test aid, not a safety interlock.

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from measurement import FIELDS, ManualMeasurement, append_measurement, calibration_matrix, transform_point
+from measurement import FIELDS, Killzone, ManualMeasurement, append_measurement, calibration_matrix, transform_point
 
 
 class MeasurementTests(unittest.TestCase):
@@ -19,6 +19,15 @@ class MeasurementTests(unittest.TestCase):
             np.testing.assert_allclose(transform_point(matrix, point), destination, atol=1e-5)
         distance = np.linalg.norm(transform_point(matrix, corners[0]) - transform_point(matrix, corners[2]))
         self.assertAlmostEqual(distance, np.hypot(200, 100), places=5)
+
+    def test_killzone_line_and_angle_mapping(self):
+        zone = Killzone([(85, 100, 200), (105, 300, 202), (125, 500, 198)])
+        self.assertTrue(zone.contains((300, 205), 10))
+        self.assertFalse(zone.contains((300, 230), 10))
+        self.assertFalse(zone.contains((700, 200), 10))
+        self.assertAlmostEqual(zone.angle_for((400, 200)), 115, delta=1.5)
+        with self.assertRaises(ValueError):
+            Killzone([(85, 100, 200)])
 
     def test_invalid_calibrations(self):
         for points, width, height in [

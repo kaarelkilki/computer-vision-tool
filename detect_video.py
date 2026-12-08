@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 import cv2
 import numpy as np
 from ultralytics import YOLO
-from measurement import ManualMeasurement
+from measurement import Killzone, LaserController, ManualMeasurement, select_points
 
 
 def positive_float(value):
@@ -24,7 +24,7 @@ def positive_float(value):
     return number
 
 # 1. Load models
-model = YOLO('potato_plant_v1.engine')  # Custom model for potato detection
+model = YOLO('potato_plant_v1.engine')  # Custom model for potato  detection
 # Pre-trained model for human and animal detection
 safety_detector = YOLO('yolov8n.engine')
 
@@ -41,13 +41,21 @@ parser.add_argument("--measure", action="store_true", help="Enable manual distan
 parser.add_argument("--calibration-width-mm", type=positive_float, help="Distance between calibration points horizontally")
 parser.add_argument("--calibration-height-mm", type=positive_float, help="Distance between calibration points vertically")
 parser.add_argument("--measurement-csv", default="measurements.csv", help="CSV file for measurements")
+parser.add_argument("--laser-port", help="Serial port of the servo/laser Arduino (e.g. /dev/ttyACM0); enables laser accuracy tests")
+parser.add_argument("--laser-csv", default="laser_tests.csv", help="CSV file for laser accuracy tests")
+parser.add_argument("--sweep-angles", default="85,95,105,115,125", help="Comma-separated servo angles used to find the killzone")
+parser.add_argument("--killzone-tolerance-px", type=positive_float, default=15, help="Max distance of a weed from the killzone line")
+parser.add_argument("--settle-seconds", type=positive_float, default=0.7, help="Wait after aiming before the frame is frozen")
 args = parser.parse_args()
+if args.laser_port and not args.measure:
+    parser.error("--laser-port requires --measure")
+sweep_angles = [int(a) for a in args.sweep_angles.split(",")]
 if args.measure and (args.calibration_width_mm is None or args.calibration_height_mm is None):
     parser.error("--measure requires --calibration-width-mm and --calibration-height-mm")
 source = args.source
 source = int(source) if source.isdecimal() else source
 measurement = (ManualMeasurement(args.calibration_width_mm, args.calibration_height_mm,
-                                 args.measurement_csv, source) if args.measure else None)
+                                 args.measurement_csv, source, args.laser_csv) if args.measure else None)
 if isinstance(source, int) or (isinstance(source, str) and source.startswith("/dev/")):
     cap = cv2.VideoCapture(source, cv2.CAP_V4L2)
     cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
@@ -61,14 +69,75 @@ else:
 if not cap.isOpened():
     raise SystemExit(f"Error: Could not open video source {source!r}.")
 
-# Pixels brighter than this value are treated as vegetation candidates.
+laser = LaserController(args.laser_port) if args.laser_port else None
+killzone = None
+armed = False
+
+
+def grab_fresh_frame(seconds):
+    """Keep reading so the camera buffer holds up-to-date frames, return the last."""
+    deadline = time.time() + seconds
+    frame = None
+    while time.time() < deadline or frame is None:
+        ret, frame = cap.read()
+        if not ret:
+            return None
+    if frame.ndim == 2:
+        frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+    return frame
+
+
+def find_killzone():
+    """Fire the laser at several servo angles and click each spot to fit the killzone line."""
+    samples = []
+    try:
+        for angle in sweep_angles:
+            angle = laser.aim(angle, True)
+            frozen = grab_fresh_frame(args.settle_seconds)
+            if frozen is None:
+                break
+            laser.laser_off()
+            points = select_points(frozen, [f"Click the laser spot at servo angle {angle}"])
+            if points is None:
+                print("Killzone setup cancelled.")
+                return None
+            samples.append((angle, *points[0]))
+    finally:
+        laser.laser_off()
+    try:
+        zone = Killzone(samples)
+    except ValueError as error:
+        print(f"Killzone failed: {error}")
+        return None
+    print("Killzone saved for this session.")
+    return zone
+
+
+def run_laser_test(target, frame_number):
+    """Aim at the weed, freeze the frame and let the user click the laser spot."""
+    angle = laser.aim(killzone.angle_for(target), True)
+    try:
+        frozen = grab_fresh_frame(args.settle_seconds)
+    finally:
+        laser.laser_off()
+    if frozen is None:
+        return
+    measurement.record_laser(frozen, frame_number, datetime.now(timezone.utc), target, angle)
+
+# Monochrome only: pixels brighter than this value are vegetation candidates.
 # Tune this value to the camera and lighting (0-255).
 MIN_PLANT_BRIGHTNESS = 100
+# Minimum excess-green value (2G - R - B) for a pixel to count as vegetation in
+# color streams. Raise to be stricter, lower to catch pale leaves.
+MIN_EXCESS_GREEN = 20
 kernel = np.ones((3, 3), np.uint8)
 
 print("Processing started. Press 'q' to close the window...")
 if measurement:
     print("Press 'c' to calibrate or 'm' to measure on the current frame.")
+if laser:
+    print("Press 'k' to find the killzone, then 't' to arm/disarm the laser test "
+          "(disarms itself after every measurement).")
 
 frame_number = 0
 while cap.isOpened():
@@ -79,6 +148,7 @@ while cap.isOpened():
     frame_number += 1
     captured_at = datetime.now(timezone.utc)
 
+    is_color = frame.ndim != 2
     if frame.ndim == 2:
         gray = frame
         frame = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
@@ -121,13 +191,22 @@ while cap.isOpened():
             cv2.putText(frame, "POTATO", (x1, y1-5),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 0), 2)
 
-    # In a monochrome stream, use brightness instead of HSV color.
-    _, mask_cleaned = cv2.threshold(
-        gray, MIN_PLANT_BRIGHTNESS, 255, cv2.THRESH_BINARY)
+    if is_color:
+        # Vegetation: green dominates red and blue (excess green) and the hue is green.
+        b, g, r = cv2.split(frame.astype(np.int16))
+        exg = 2 * g - r - b
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        hue_ok = cv2.inRange(hsv, (25, 40, 40), (95, 255, 255))
+        mask_cleaned = ((exg > MIN_EXCESS_GREEN) & (hue_ok > 0)).astype(np.uint8) * 255
+    else:
+        # In a monochrome stream, use brightness instead of color.
+        _, mask_cleaned = cv2.threshold(
+            gray, MIN_PLANT_BRIGHTNESS, 255, cv2.THRESH_BINARY)
     mask_cleaned = cv2.morphologyEx(mask_cleaned, cv2.MORPH_OPEN, kernel)
     contours, _ = cv2.findContours(
         mask_cleaned, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
+    weed_centres = []
     rectangles = []
     for cnt in contours:
         if cv2.contourArea(cnt) > 50:
@@ -159,6 +238,7 @@ while cap.isOpened():
             if not inside_potato and not danger_detected:
                 cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 0, 255), 1)
                 cv2.circle(frame, (cX_global, cY_global), 3, (0, 0, 255), -1)
+                weed_centres.append((cX_global, cY_global))
 
     # Display large warning if human or animal detected
     if danger_detected:
@@ -184,6 +264,12 @@ while cap.isOpened():
     cv2.putText(frame, f"FPS: {fps:.1f}", (20, 40),
                 cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
 
+    if killzone:
+        killzone.draw(frame, args.killzone_tolerance_px)
+    if armed:
+        cv2.putText(frame, "LASER TEST ARMED", (20, 75),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+
     # Display the current video frame
     cv2.imshow('Real-time Weed Control', frame)
 
@@ -195,6 +281,31 @@ while cap.isOpened():
         measurement.calibrate(measurement_frame)
     elif measurement and key == ord('m'):
         measurement.measure(measurement_frame, frame_number, captured_at)
+    elif laser and key == ord('k'):
+        armed = False
+        try:
+            killzone = find_killzone()
+        except RuntimeError as error:
+            killzone = None
+            print(f"Killzone setup aborted: {error}")
+    elif laser and key == ord('t'):
+        armed = not armed and killzone is not None
+        print("Laser test armed." if armed else "Laser test disarmed (find the killzone first with k).")
 
+    if armed and not danger_detected:
+        in_zone = [c for c in weed_centres if killzone.contains(c, args.killzone_tolerance_px)]
+        if in_zone:
+            armed = False
+            target = min(in_zone, key=killzone.offset_px)
+            if measurement.matrix is None:
+                print("Calibrate first: press c.")
+            else:
+                try:
+                    run_laser_test(target, frame_number)
+                except RuntimeError as error:
+                    print(f"Laser test aborted: {error}")
+
+if laser:
+    laser.close()
 cap.release()
 cv2.destroyAllWindows()

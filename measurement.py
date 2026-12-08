@@ -4,6 +4,7 @@ import csv
 import json
 import math
 import os
+import time
 from datetime import timezone
 
 import cv2
@@ -47,20 +48,116 @@ def transform_point(matrix, point):
     return result
 
 
-def append_measurement(path, row):
+LASER_FIELDS = [
+    "timestamp_utc", "source", "frame_number", "frame_width", "frame_height",
+    "calibration_width_mm", "calibration_height_mm", "calibration_points_px",
+    "servo_angle", "target_x_px", "target_y_px", "laser_x_px", "laser_y_px",
+    "target_x_mm", "target_y_mm", "laser_x_mm", "laser_y_mm",
+    "error_x_mm", "error_y_mm", "distance_mm",
+]
+
+
+class LaserController:
+    """Talks to servoAndLaser.ino over serial: '<angle>,<0|1>' commands."""
+
+    def __init__(self, port, baudrate=115200, min_angle=85, max_angle=125):
+        import serial  # imported lazily so measurements work without pyserial
+        self.min_angle = min_angle
+        self.max_angle = max_angle
+        self.angle = None
+        self.serial = serial.Serial(port, baudrate, timeout=2.0)
+        time.sleep(2.0)  # the Arduino resets when the port is opened
+        self.serial.reset_input_buffer()
+
+    def _send(self, angle, laser_on):
+        angle = int(round(min(max(angle, self.min_angle), self.max_angle)))
+        self.serial.reset_input_buffer()
+        self.serial.write(f"{angle},{int(laser_on)}\n".encode())
+        for _ in range(5):
+            reply = self.serial.readline().decode(errors="replace").strip()
+            if reply.startswith("OK:"):
+                self.angle = angle
+                return angle
+            if reply == "ESTOP_ACTIVE":
+                raise RuntimeError("Emergency stop is active; laser stays off.")
+        raise RuntimeError("No acknowledgement from the servo/laser controller.")
+
+    def aim(self, angle, laser_on=True):
+        return self._send(angle, laser_on)
+
+    def laser_off(self):
+        if self.angle is not None:
+            self._send(self.angle, False)
+
+    def close(self):
+        try:
+            self.laser_off()
+        finally:
+            self.serial.close()
+
+
+class Killzone:
+    """Line in the image swept by the laser of a single servo."""
+
+    def __init__(self, samples):
+        """samples: (servo_angle, x_px, y_px) for each observed laser spot."""
+        if len(samples) < 2:
+            raise ValueError("Killzone needs at least two laser points.")
+        angles = np.array([sample[0] for sample in samples], dtype=np.float64)
+        points = np.array([sample[1:] for sample in samples], dtype=np.float32)
+        vx, vy, x0, y0 = cv2.fitLine(points, cv2.DIST_L2, 0, 0.01, 0.01).ravel()
+        self.origin = np.array([x0, y0], dtype=np.float64)
+        self.direction = np.array([vx, vy], dtype=np.float64)
+        positions = (points - self.origin) @ self.direction
+        self.t_min = float(positions.min())
+        self.t_max = float(positions.max())
+        if self.t_max - self.t_min < 5:
+            raise ValueError("Laser points are too close together.")
+        self.coefficients = np.polyfit(positions, angles, min(2, len(samples) - 1))
+        self.samples = [tuple(sample) for sample in samples]
+
+    def _position(self, point):
+        return float((np.asarray(point, dtype=np.float64) - self.origin) @ self.direction)
+
+    def offset_px(self, point):
+        delta = np.asarray(point, dtype=np.float64) - self.origin
+        return abs(float(delta[0] * self.direction[1] - delta[1] * self.direction[0]))
+
+    def contains(self, point, tolerance_px):
+        t = self._position(point)
+        return (self.offset_px(point) <= tolerance_px
+                and self.t_min - tolerance_px <= t <= self.t_max + tolerance_px)
+
+    def angle_for(self, point):
+        return float(np.polyval(self.coefficients, self._position(point)))
+
+    def draw(self, frame, tolerance_px=0):
+        start = (self.origin + self.direction * self.t_min).astype(int)
+        end = (self.origin + self.direction * self.t_max).astype(int)
+        cv2.line(frame, tuple(start), tuple(end), (255, 0, 255), 2)
+        if tolerance_px > 0:
+            normal = np.array([-self.direction[1], self.direction[0]]) * tolerance_px
+            for sign in (-1, 1):
+                cv2.line(frame, tuple((start + sign * normal).astype(int)),
+                         tuple((end + sign * normal).astype(int)), (255, 0, 255), 1)
+        cv2.putText(frame, "KILLZONE", (int(start[0]) + 5, int(start[1]) - 8),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 1)
+
+
+def append_measurement(path, row, fields=FIELDS):
     exists = os.path.exists(path) and os.path.getsize(path) > 0
     if exists:
         with open(path, newline="", encoding="utf-8") as file:
-            if next(csv.reader(file), None) != FIELDS:
+            if next(csv.reader(file), None) != fields:
                 raise ValueError(f"CSV header in {path!r} does not match the measurement format.")
     with open(path, "a", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=FIELDS)
+        writer = csv.DictWriter(file, fieldnames=fields)
         if not exists:
             writer.writeheader()
         writer.writerow(row)
 
 
-def select_points(frame, instructions):
+def select_points(frame, instructions, marks=()):
     window = "Measurement"
     points = []
     cv2.namedWindow(window)
@@ -73,6 +170,9 @@ def select_points(frame, instructions):
     try:
         while len(points) < len(instructions):
             display = frame.copy()
+            for mark in marks:
+                cv2.drawMarker(display, (int(mark[0]), int(mark[1])), (255, 255, 0),
+                               cv2.MARKER_CROSS, 20, 1)
             for index, point in enumerate(points):
                 cv2.circle(display, point, 5, (0, 255, 0), 2)
                 cv2.putText(display, str(index + 1), point, cv2.FONT_HERSHEY_SIMPLEX,
@@ -92,7 +192,8 @@ def select_points(frame, instructions):
 
 
 class ManualMeasurement:
-    def __init__(self, width_mm, height_mm, csv_path, source):
+    def __init__(self, width_mm, height_mm, csv_path, source, laser_csv_path="laser_tests.csv"):
+        self.laser_csv_path = laser_csv_path
         self.width_mm = width_mm
         self.height_mm = height_mm
         self.csv_path = csv_path
@@ -153,3 +254,34 @@ class ManualMeasurement:
         ]))
         append_measurement(self.csv_path, row)
         print(f"Distance: {distance:.2f} mm; saved to {self.csv_path}")
+
+    def record_laser(self, frame, frame_number, captured_at, target_px, servo_angle):
+        """Click the laser spot on a frozen frame; log its offset from the weed centre."""
+        if self.matrix is None:
+            print("Calibrate first: press c.")
+            return False
+        if frame.shape[:2] != self.frame_size:
+            print("Frame size changed; recalibrate before measuring.")
+            return False
+        points = select_points(frame, ["Click the laser spot centre (cyan cross = weed centre)"],
+                               marks=[target_px])
+        if points is None:
+            print("Laser measurement cancelled.")
+            return False
+        try:
+            target = transform_point(self.matrix, target_px)
+            laser = transform_point(self.matrix, points[0])
+        except ValueError as error:
+            print(f"Measurement failed: {error}")
+            return False
+        error_mm = laser - target
+        height, width = frame.shape[:2]
+        row = dict(zip(LASER_FIELDS, [
+            captured_at.astimezone(timezone.utc).isoformat(), self.source, frame_number, width, height,
+            self.width_mm, self.height_mm, json.dumps(self.points), servo_angle,
+            *target_px, *points[0], *target, *laser, *error_mm,
+            float(np.linalg.norm(error_mm)),
+        ]))
+        append_measurement(self.laser_csv_path, row, LASER_FIELDS)
+        print(f"Laser error: {np.linalg.norm(error_mm):.2f} mm; saved to {self.laser_csv_path}")
+        return True
