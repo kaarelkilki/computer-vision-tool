@@ -60,11 +60,14 @@ LASER_FIELDS = [
 class LaserController:
     """Talks to servoAndLaser.ino over serial: '<angle>,<0|1>' commands."""
 
-    def __init__(self, port, baudrate=115200, min_angle=85, max_angle=125):
+    def __init__(self, port, baudrate=115200, min_angle=85, max_angle=125,
+                 settle_base_s=0.3, settle_per_degree_s=0.01):
         import serial  # imported lazily so measurements work without pyserial
         self.min_angle = min_angle
         self.max_angle = max_angle
         self.angle = None
+        self.settle_base_s = settle_base_s
+        self.settle_per_degree_s = settle_per_degree_s
         self.serial = serial.Serial(port, baudrate, timeout=2.0)
         time.sleep(2.0)  # the Arduino resets when the port is opened
         self.serial.reset_input_buffer()
@@ -83,7 +86,16 @@ class LaserController:
         raise RuntimeError("No acknowledgement from the servo/laser controller.")
 
     def aim(self, angle, laser_on=True):
-        return self._send(angle, laser_on)
+        """Move with the laser off, wait for the servo to settle, then fire if requested."""
+        angle = int(round(min(max(angle, self.min_angle), self.max_angle)))
+        # A hobby servo has no position feedback; the wait scales with the travel distance.
+        travel = abs(angle - self.angle) if self.angle is not None else self.max_angle - self.min_angle
+        if travel:
+            self._send(angle, False)
+            time.sleep(self.settle_base_s + self.settle_per_degree_s * travel)
+        if laser_on:
+            self._send(angle, True)
+        return angle
 
     def laser_off(self):
         if self.angle is not None:
@@ -113,7 +125,12 @@ class Killzone:
         self.t_max = float(positions.max())
         if self.t_max - self.t_min < 5:
             raise ValueError("Laser points are too close together.")
-        self.coefficients = np.polyfit(positions, angles, min(2, len(samples) - 1))
+        # Keep at least one spare point so the fit is not an exact interpolation.
+        self.coefficients = np.polyfit(positions, angles, max(1, min(3, len(samples) - 2)))
+        residuals = angles - np.polyval(self.coefficients, positions)
+        self.fit_rms_deg = float(np.sqrt(np.mean(residuals ** 2)))
+        self.line_rms_px = float(np.sqrt(np.mean(
+            [self.offset_px(point) ** 2 for point in points])))
         self.samples = [tuple(sample) for sample in samples]
 
     def _position(self, point):

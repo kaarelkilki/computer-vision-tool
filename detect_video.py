@@ -43,9 +43,11 @@ parser.add_argument("--calibration-height-mm", type=positive_float, help="Distan
 parser.add_argument("--measurement-csv", default="measurements.csv", help="CSV file for measurements")
 parser.add_argument("--laser-port", help="Serial port of the servo/laser Arduino (e.g. /dev/ttyACM0); enables laser accuracy tests")
 parser.add_argument("--laser-csv", default="laser_tests.csv", help="CSV file for laser accuracy tests")
-parser.add_argument("--sweep-angles", default="85,95,105,115,125", help="Comma-separated servo angles used to find the killzone")
+parser.add_argument("--sweep-angles", default="85,90,95,100,105,110,115,120,125", help="Comma-separated servo angles used to find the killzone")
 parser.add_argument("--killzone-tolerance-px", type=positive_float, default=15, help="Max distance of a weed from the killzone line")
-parser.add_argument("--settle-seconds", type=positive_float, default=0.7, help="Wait after aiming before the frame is frozen")
+parser.add_argument("--settle-seconds", type=positive_float, default=0.7, help="Wait after the laser turns on before the frame is frozen (camera latency)")
+parser.add_argument("--servo-settle-base", type=positive_float, default=0.3, help="Fixed wait (s) after each servo move before the laser fires")
+parser.add_argument("--servo-settle-per-degree", type=positive_float, default=0.01, help="Extra wait (s) per degree of servo travel")
 args = parser.parse_args()
 if args.laser_port and not args.measure:
     parser.error("--laser-port requires --measure")
@@ -69,7 +71,8 @@ else:
 if not cap.isOpened():
     raise SystemExit(f"Error: Could not open video source {source!r}.")
 
-laser = LaserController(args.laser_port) if args.laser_port else None
+laser = LaserController(args.laser_port, settle_base_s=args.servo_settle_base,
+                           settle_per_degree_s=args.servo_settle_per_degree) if args.laser_port else None
 killzone = None
 armed = False
 
@@ -109,7 +112,8 @@ def find_killzone():
     except ValueError as error:
         print(f"Killzone failed: {error}")
         return None
-    print("Killzone saved for this session.")
+    print(f"Killzone saved for this session ({len(samples)} points, "
+          f"line RMS {zone.line_rms_px:.1f} px, angle fit RMS {zone.fit_rms_deg:.2f} deg).")
     return zone
 
 

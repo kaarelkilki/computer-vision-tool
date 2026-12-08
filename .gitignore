@@ -3,3 +3,4 @@ testing_files/
 __pycache__/
 *.pyc
 .venv/
+laser_tests.csv

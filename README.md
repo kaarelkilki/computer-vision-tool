@@ -301,8 +301,8 @@ For questions or collaboration opportunities:
 Requires `pip install pyserial` and `servoAndLaser.ino` on the Arduino:
 
 ```bash
-python detect_video.py --measure --calibration-width-mm 232 --calibration-height-mm 117 \
-    --laser-port /dev/ttyACM0
+.venv/bin/python detect_video.py --measure --calibration-width-mm 232 --calibration-height-mm 117 \
+    --laser-port /dev/ttyUSB0
 ```
 
 1. `c` – calibrate the camera plane (four clicks).
