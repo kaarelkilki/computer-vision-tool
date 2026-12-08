@@ -3,7 +3,7 @@ import torch
 from ultralytics import YOLO
 
 # 1. Load model (on computer .pt, on Jetson later .engine)
-model = YOLO('best.pt')
+model = YOLO('potato_plant_v1.pt')
 
 # 2. Choose device for conversion: 0 for GPU (CUDA), 'cpu' for CPU
 device_to_use = 0 if torch.cuda.is_available() else 'cpu'
