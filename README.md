@@ -140,7 +140,7 @@ laser. Test with the laser disconnected and a safe visible marker.
 2. Start the program with those measurements, for example:
 
    ```bash
-   .venv/bin/python detect_video.py --measure --calibration-width-mm 180 --calibration-height-mm 260
+   .venv/bin/python detect_video.py --measure --calibration-width-mm 232 --calibration-height-mm 117
    ```
 
    Replace the example dimensions with your own. Use `--source` as usual and
