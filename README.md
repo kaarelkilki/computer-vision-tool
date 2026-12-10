@@ -324,3 +324,30 @@ Simulates a camera and laser mounted together on a linear carriage, both looking
 - `c` calibrates. `k` fires the laser once at `N`; click the spot to mark the fixed killzone point (shown as a magenta cross).
 - Move the camera so a weed is in view and press `t`. The weed closest to the marked spot is targeted, the laser fires, the frame freezes and you click the laser spot.
 - The distance between the laser spot and the weed centre found by the algorithm is appended to `--fixed-laser-csv` (default `laser_fixed_tests.csv`, same columns as `laser_tests.csv` without `plant_height_mm`), and the test disarms.
+
+### Comparing laser measurements
+
+Run `python compare_laser_tests.py` from the repository. This standard-library
+script reads `laser_fixed_tests.csv` and `laser_tests.csv` and writes
+`laser_comparison/laser_comparison.csv` and
+`laser_comparison/calibration_groups.csv`. Existing tables are overwritten.
+Use `--fixed`, `--servo` and `--output-dir` to select other paths.
+The semicolon-delimited UTF-8 CSV files can be opened in spreadsheet software.
+
+The first table reports the radial distance in millimetres, sample standard
+deviation, 95th percentile (linear interpolation at position `(n-1)*0.95`),
+and the count and percentage at most 2 mm. Signed x/y errors are
+laser position minus detected target position. The second table groups rows
+with identical calibration points and dimensions; this does not prove that
+they were collected in one uninterrupted session. Rows are counted as outside
+the calibrated rectangle if either projected point falls outside its dimensions.
+Invalid or inconsistent required values stop the analysis rather than being
+silently omitted.
+
+These are descriptive comparisons, not paired trials or proof of a causal
+difference. The target is selected by the detection algorithm, while the
+laser spot is clicked manually; the distance is not an independently measured
+biological target error. The planar calibration assumes the points lie at the
+calibration height; extrapolation, plant height, motion and clicking can add
+error. The files do not establish latency, detection performance, camera
+height, or reliable compliance with a 2 mm requirement.
