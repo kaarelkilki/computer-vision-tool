@@ -54,7 +54,10 @@ LASER_FIELDS = [
     "servo_angle", "target_x_px", "target_y_px", "laser_x_px", "laser_y_px",
     "target_x_mm", "target_y_mm", "laser_x_mm", "laser_y_mm",
     "error_x_mm", "error_y_mm", "distance_mm",
+    "bbox_w_px", "bbox_h_px", "bbox_area_px", "plant_height_mm",
 ]
+
+FIXED_LASER_FIELDS = [f for f in LASER_FIELDS if f != "plant_height_mm"]
 
 
 class LaserController:
@@ -125,8 +128,8 @@ class Killzone:
         self.t_max = float(positions.max())
         if self.t_max - self.t_min < 5:
             raise ValueError("Laser points are too close together.")
-        # Keep at least one spare point so the fit is not an exact interpolation.
-        self.coefficients = np.polyfit(positions, angles, max(1, min(3, len(samples) - 2)))
+        # Linear on purpose: laser_tests.csv showed higher degrees overfit the noisy clicked spots.
+        self.coefficients = np.polyfit(positions, angles, 1)
         residuals = angles - np.polyval(self.coefficients, positions)
         self.fit_rms_deg = float(np.sqrt(np.mean(residuals ** 2)))
         self.line_rms_px = float(np.sqrt(np.mean(
@@ -209,7 +212,9 @@ def select_points(frame, instructions, marks=()):
 
 
 class ManualMeasurement:
-    def __init__(self, width_mm, height_mm, csv_path, source, laser_csv_path="laser_tests.csv"):
+    def __init__(self, width_mm, height_mm, csv_path, source, laser_csv_path="laser_tests.csv",
+                 fixed_laser_csv_path="laser_fixed_tests.csv"):
+        self.fixed_laser_csv_path = fixed_laser_csv_path
         self.laser_csv_path = laser_csv_path
         self.width_mm = width_mm
         self.height_mm = height_mm
@@ -272,8 +277,11 @@ class ManualMeasurement:
         append_measurement(self.csv_path, row)
         print(f"Distance: {distance:.2f} mm; saved to {self.csv_path}")
 
-    def record_laser(self, frame, frame_number, captured_at, target_px, servo_angle):
-        """Click the laser spot on a frozen frame; log its offset from the weed centre."""
+    def record_laser(self, frame, frame_number, captured_at, target_px, servo_angle,
+                     bbox_size=None, plant_height_mm=None, fixed=False):
+        """Click the laser spot on a frozen frame; log its offset from the weed centre.
+
+        fixed=True is the fixed-laser baseline: no plant height, separate CSV."""
         if self.matrix is None:
             print("Calibrate first: press c.")
             return False
@@ -293,12 +301,17 @@ class ManualMeasurement:
             return False
         error_mm = laser - target
         height, width = frame.shape[:2]
-        row = dict(zip(LASER_FIELDS, [
+        fields = FIXED_LASER_FIELDS if fixed else LASER_FIELDS
+        values = [
             captured_at.astimezone(timezone.utc).isoformat(), self.source, frame_number, width, height,
             self.width_mm, self.height_mm, json.dumps(self.points), servo_angle,
             *target_px, *points[0], *target, *laser, *error_mm,
             float(np.linalg.norm(error_mm)),
-        ]))
-        append_measurement(self.laser_csv_path, row, LASER_FIELDS)
-        print(f"Laser error: {np.linalg.norm(error_mm):.2f} mm; saved to {self.laser_csv_path}")
+            *(bbox_size or ("", "")), bbox_size[0] * bbox_size[1] if bbox_size else "",
+        ]
+        if not fixed:
+            values.append("" if plant_height_mm is None else plant_height_mm)
+        path = self.fixed_laser_csv_path if fixed else self.laser_csv_path
+        append_measurement(path, dict(zip(fields, values)), fields)
+        print(f"Laser error: {np.linalg.norm(error_mm):.2f} mm; saved to {path}")
         return True

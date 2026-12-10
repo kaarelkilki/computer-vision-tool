@@ -9,6 +9,7 @@ detected. This script does not control a laser or provide a safety interlock.
 """
 
 import argparse
+import math
 import time
 from datetime import datetime, timezone
 import cv2
@@ -43,6 +44,8 @@ parser.add_argument("--calibration-height-mm", type=positive_float, help="Distan
 parser.add_argument("--measurement-csv", default="measurements.csv", help="CSV file for measurements")
 parser.add_argument("--laser-port", help="Serial port of the servo/laser Arduino (e.g. /dev/ttyACM0); enables laser accuracy tests")
 parser.add_argument("--laser-csv", default="laser_tests.csv", help="CSV file for laser accuracy tests")
+parser.add_argument("--fixed-angle", type=int, help="Fixed-laser baseline: keep the servo at this angle (no killzone, no plant height) and log to --fixed-laser-csv")
+parser.add_argument("--fixed-laser-csv", default="laser_fixed_tests.csv", help="CSV file for fixed-laser tests")
 parser.add_argument("--sweep-angles", default="85,90,95,100,105,110,115,120,125", help="Comma-separated servo angles used to find the killzone")
 parser.add_argument("--killzone-tolerance-px", type=positive_float, default=15, help="Max distance of a weed from the killzone line")
 parser.add_argument("--settle-seconds", type=positive_float, default=0.7, help="Wait after the laser turns on before the frame is frozen (camera latency)")
@@ -51,13 +54,16 @@ parser.add_argument("--servo-settle-per-degree", type=positive_float, default=0.
 args = parser.parse_args()
 if args.laser_port and not args.measure:
     parser.error("--laser-port requires --measure")
+if args.fixed_angle is not None and not args.laser_port:
+    parser.error("--fixed-angle requires --laser-port")
 sweep_angles = [int(a) for a in args.sweep_angles.split(",")]
 if args.measure and (args.calibration_width_mm is None or args.calibration_height_mm is None):
     parser.error("--measure requires --calibration-width-mm and --calibration-height-mm")
 source = args.source
 source = int(source) if source.isdecimal() else source
 measurement = (ManualMeasurement(args.calibration_width_mm, args.calibration_height_mm,
-                                 args.measurement_csv, source, args.laser_csv) if args.measure else None)
+                                 args.measurement_csv, source, args.laser_csv,
+                                 args.fixed_laser_csv) if args.measure else None)
 if isinstance(source, int) or (isinstance(source, str) and source.startswith("/dev/")):
     cap = cv2.VideoCapture(source, cv2.CAP_V4L2)
     cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
@@ -74,6 +80,7 @@ if not cap.isOpened():
 laser = LaserController(args.laser_port, settle_base_s=args.servo_settle_base,
                            settle_per_degree_s=args.servo_settle_per_degree) if args.laser_port else None
 killzone = None
+fixed_spot = None
 armed = False
 
 
@@ -117,7 +124,52 @@ def find_killzone():
     return zone
 
 
-def run_laser_test(target, frame_number):
+def ask_plant_height_mm():
+    """Ask for the weed height after the shot; empty answer skips it."""
+    while True:
+        answer = input("Plant height above ground in mm (Enter to skip): ").strip().replace(",", ".")
+        if not answer:
+            return None
+        try:
+            height = float(answer)
+        except ValueError:
+            height = -1
+        if height >= 0:
+            return height
+        print("Enter a non-negative number.")
+
+
+def find_fixed_spot():
+    """Fire the laser at the fixed angle once and click where the spot lands."""
+    try:
+        laser.aim(args.fixed_angle, True)
+        frozen = grab_fresh_frame(args.settle_seconds)
+    finally:
+        laser.laser_off()
+    if frozen is None:
+        return None
+    points = select_points(frozen, ["Click the laser spot (fixed killzone point)"])
+    if points is None:
+        print("Fixed spot setup cancelled.")
+        return None
+    print(f"Fixed laser spot saved for this session: {points[0]}.")
+    return points[0]
+
+
+def run_fixed_laser_test(target, frame_number, bbox_size):
+    """Fire at the fixed servo angle and log the spot's distance from the weed centre."""
+    angle = laser.aim(args.fixed_angle, True)
+    try:
+        frozen = grab_fresh_frame(args.settle_seconds)
+    finally:
+        laser.laser_off()
+    if frozen is None:
+        return
+    measurement.record_laser(frozen, frame_number, datetime.now(timezone.utc), target, angle,
+                             bbox_size, fixed=True)
+
+
+def run_laser_test(target, frame_number, bbox_size):
     """Aim at the weed, freeze the frame and let the user click the laser spot."""
     angle = laser.aim(killzone.angle_for(target), True)
     try:
@@ -126,7 +178,8 @@ def run_laser_test(target, frame_number):
         laser.laser_off()
     if frozen is None:
         return
-    measurement.record_laser(frozen, frame_number, datetime.now(timezone.utc), target, angle)
+    measurement.record_laser(frozen, frame_number, datetime.now(timezone.utc), target, angle,
+                             bbox_size, ask_plant_height_mm())
 
 # Monochrome only: pixels brighter than this value are vegetation candidates.
 # Tune this value to the camera and lighting (0-255).
@@ -139,7 +192,11 @@ kernel = np.ones((3, 3), np.uint8)
 print("Processing started. Press 'q' to close the window...")
 if measurement:
     print("Press 'c' to calibrate or 'm' to measure on the current frame.")
-if laser:
+if laser and args.fixed_angle is not None:
+    print(f"Fixed-laser mode (servo {args.fixed_angle}): press 'k' to mark the laser spot, then move "
+          "the camera over a weed and press 't' (the weed closest to the spot is fired at; "
+          "disarms itself after every measurement).")
+elif laser:
     print("Press 'k' to find the killzone, then 't' to arm/disarm the laser test "
           "(disarms itself after every measurement).")
 
@@ -211,6 +268,7 @@ while cap.isOpened():
         mask_cleaned, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
     weed_centres = []
+    weed_sizes = {}
     rectangles = []
     for cnt in contours:
         if cv2.contourArea(cnt) > 50:
@@ -243,6 +301,7 @@ while cap.isOpened():
                 cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 0, 255), 1)
                 cv2.circle(frame, (cX_global, cY_global), 3, (0, 0, 255), -1)
                 weed_centres.append((cX_global, cY_global))
+                weed_sizes[(cX_global, cY_global)] = (int(w), int(h))
 
     # Display large warning if human or animal detected
     if danger_detected:
@@ -268,6 +327,10 @@ while cap.isOpened():
     cv2.putText(frame, f"FPS: {fps:.1f}", (20, 40),
                 cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
 
+    if fixed_spot:
+        cv2.drawMarker(frame, fixed_spot, (255, 0, 255), cv2.MARKER_CROSS, 30, 2)
+        cv2.putText(frame, "LASER SPOT", (fixed_spot[0] + 8, fixed_spot[1] - 8),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 1)
     if killzone:
         killzone.draw(frame, args.killzone_tolerance_px)
     if armed:
@@ -285,6 +348,12 @@ while cap.isOpened():
         measurement.calibrate(measurement_frame)
     elif measurement and key == ord('m'):
         measurement.measure(measurement_frame, frame_number, captured_at)
+    elif laser and args.fixed_angle is not None and key == ord('k'):
+        armed = False
+        try:
+            fixed_spot = find_fixed_spot() or fixed_spot
+        except RuntimeError as error:
+            print(f"Fixed spot setup aborted: {error}")
     elif laser and key == ord('k'):
         armed = False
         try:
@@ -293,10 +362,20 @@ while cap.isOpened():
             killzone = None
             print(f"Killzone setup aborted: {error}")
     elif laser and key == ord('t'):
-        armed = not armed and killzone is not None
+        armed = not armed and (fixed_spot is not None if args.fixed_angle is not None else killzone is not None)
         print("Laser test armed." if armed else "Laser test disarmed (find the killzone first with k).")
 
-    if armed and not danger_detected:
+    if armed and args.fixed_angle is not None and not danger_detected and weed_centres:
+        armed = False
+        target = min(weed_centres, key=lambda c: math.dist(c, fixed_spot))
+        if measurement.matrix is None:
+            print("Calibrate first: press c.")
+        else:
+            try:
+                run_fixed_laser_test(target, frame_number, weed_sizes[target])
+            except RuntimeError as error:
+                print(f"Laser test aborted: {error}")
+    elif armed and args.fixed_angle is None and not danger_detected:
         in_zone = [c for c in weed_centres if killzone.contains(c, args.killzone_tolerance_px)]
         if in_zone:
             armed = False
@@ -305,7 +384,7 @@ while cap.isOpened():
                 print("Calibrate first: press c.")
             else:
                 try:
-                    run_laser_test(target, frame_number)
+                    run_laser_test(target, frame_number, weed_sizes[target])
                 except RuntimeError as error:
                     print(f"Laser test aborted: {error}")
 

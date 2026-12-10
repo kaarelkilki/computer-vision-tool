@@ -310,3 +310,17 @@ Requires `pip install pyserial` and `servoAndLaser.ino` on the Arduino:
 3. `t` – arm the test. When a detected weed reaches the killzone (within `--killzone-tolerance-px`), the servo aims at it, the laser fires, the frame freezes and you click the laser spot. The error to the weed centre is appended to `--laser-csv` (`laser_tests.csv`) and the test disarms; press `t` again for the next weed.
 
 No target is fired while a protected entity is detected. This is a test aid, not a safety interlock.
+
+### Fixed-laser baseline
+
+Simulates a camera and laser mounted together on a linear carriage, both looking straight down (no parallax). Add `--fixed-angle N` (the servo angle that points straight down):
+
+```bash
+.venv/bin/python detect_video.py --measure --calibration-width-mm 232 --calibration-height-mm 117 \
+    --laser-port /dev/ttyUSB0 --fixed-angle 105
+```
+
+- The servo stays at `N`; there is no killzone line and no plant height prompt.
+- `c` calibrates. `k` fires the laser once at `N`; click the spot to mark the fixed killzone point (shown as a magenta cross).
+- Move the camera so a weed is in view and press `t`. The weed closest to the marked spot is targeted, the laser fires, the frame freezes and you click the laser spot.
+- The distance between the laser spot and the weed centre found by the algorithm is appended to `--fixed-laser-csv` (default `laser_fixed_tests.csv`, same columns as `laser_tests.csv` without `plant_height_mm`), and the test disarms.
