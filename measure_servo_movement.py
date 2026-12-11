@@ -37,6 +37,8 @@ parser = argparse.ArgumentParser(
 parser.add_argument("--laser-port", required=True, help="Serial port of servo/laser Arduino")
 parser.add_argument("--csv", default="servo_movement_times.csv", help="CSV file to store results")
 parser.add_argument("--iterations", type=int, default=10, help="Number of movements per angle pair")
+parser.add_argument("--angle", type=int, choices=[angle for angle in range(85, 126) if angle != 100],
+                    help="Test only this end angle (85-125, except 100); start angle is 100")
 parser.add_argument("--settle-base", type=positive_float, default=0.3, help="Settle time base (s)")
 parser.add_argument("--settle-per-degree", type=positive_float, default=0.01, help="Settle time per degree (s)")
 args = parser.parse_args()
@@ -64,6 +66,8 @@ angle_pairs = [
     (100, 120),  # 20 degrees
     (100, 125),  # 25 degrees
 ]
+if args.angle is not None:
+    angle_pairs = [(100, args.angle)]
 
 for start_angle, end_angle in angle_pairs:
     distance = abs(end_angle - start_angle)
@@ -117,7 +121,7 @@ if results:
     print("SERVO MOVEMENT STATISTICS")
     print("=" * 60)
     
-    for distance in [5, 10, 20, 25]:
+    for distance in sorted({abs(end - start) for start, end in angle_pairs}):
         times = [float(r["movement_time_ms"]) for r in results 
                  if int(r["distance_degrees"]) == distance]
         if times:

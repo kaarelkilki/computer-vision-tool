@@ -376,7 +376,7 @@ See [TESTING_GUIDE.md](TESTING_GUIDE.md) for detailed instructions. For automati
 Measure average, minimum, and maximum FPS (requirement: ≥ 25 FPS) and latency breakdown:
 
 ```bash
-.venv/bin/python measure_fps_and_latency.py --source video.mp4 --frames 100 --csv fps_results.csv
+.venv/bin/python measure_fps_and_latency.py --source 0 --frames 100 --csv fps_results.csv
 ```
 
 **Output:**
@@ -395,7 +395,7 @@ Measure average, minimum, and maximum FPS (requirement: ≥ 25 FPS) and latency 
 **TensorRT optimization:** Use `--use-tensorrt` flag to test GPU-accelerated inference on Jetson:
 
 ```bash
-.venv/bin/python measure_fps_and_latency.py --source video.mp4 --frames 100 \
+.venv/bin/python measure_fps_and_latency.py --source 0 --frames 100 \
     --csv fps_tensorrt.csv --use-tensorrt
 ```
 
@@ -405,15 +405,15 @@ Test weed detection accuracy under three lighting conditions and log errors:
 
 ```bash
 # Uniform lighting
-.venv/bin/python measure_detection_quality.py --video test_uniform.mp4 \
+.venv/bin/python measure_detection_quality.py --video 0 \
     --condition uniform --csv quality_results.csv
 
 # Harsh lighting / shadows
-.venv/bin/python measure_detection_quality.py --video test_harsh.mp4 \
+.venv/bin/python measure_detection_quality.py --video 0 \
     --condition harsh --csv quality_results.csv
 
 # Dim lighting with optional IR/LED
-.venv/bin/python measure_detection_quality.py --video test_dim.mp4 \
+.venv/bin/python measure_detection_quality.py --video 0 \
     --condition dim --csv quality_results.csv
 ```
 
@@ -426,11 +426,22 @@ Test weed detection accuracy under three lighting conditions and log errors:
 **Servo Movement Time Measurement:**
 
 ```bash
-.venv/bin/python measure_servo_movement.py --laser-port /dev/ttyACM0 \
+.venv/bin/python measure_servo_movement.py --laser-port /dev/ttyUSB0 \
     --csv servo_movement_times.csv
 ```
 
 Measures servo response time for different angle changes. Use slow-motion video (240 FPS) or AR0234 camera (30 FPS) to verify physical timing.
+
+To test one end angle at a time, for example 100° → 110°, use:
+
+```bash
+.venv/bin/python measure_servo_movement.py --laser-port /dev/ttyUSB0 \
+    --angle 110 --iterations 1 --csv servo_110.csv
+```
+
+`--angle` is an absolute end angle from 85° to 125° (except 100°, the start angle).
+The default is 10 iterations. Each run overwrites its CSV, so use a different file for each run.
+Servo power may remain on after the script exits; stop and disconnect power if the DC-DC converter overheats.
 
 **Generate Table 4.1:**
 

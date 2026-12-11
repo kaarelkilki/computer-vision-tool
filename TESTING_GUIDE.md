@@ -72,7 +72,16 @@ Kasuta telefoni aegluubis videot (240 FPS) või AR0234 kaamerat (30 FPS):
 ```bash
 # Mõõda servo liikumisaega
 python measure_servo_movement.py --laser-port /dev/ttyACM0 --csv servo_times.csv
+
+# Testi ainult liikumist 100° -> 110°, ühe kordusega
+python measure_servo_movement.py --laser-port /dev/ttyACM0 \
+  --angle 110 --iterations 1 --csv servo_110.csv
 ```
+
+`--angle` määrab lõppnurga vahemikus 85–125° (v.a algnurk 100°).
+Vaikimisi tehakse 10 kordust. Iga käivitus kirjutab CSV-faili üle, seega kasuta
+eraldi failinimesid. Servo toide võib jääda sisselülitatuks ka pärast skripti
+lõppu; muunduri ülekuumenemisel lõpeta katse ja lahuta toide.
 
 Servo liikumisaeg (ms) → kaadrid:
 - 30 FPS: jaota 33.3 ms-ga
