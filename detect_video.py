@@ -9,6 +9,7 @@ detected. This script does not control a laser or provide a safety interlock.
 """
 
 import argparse
+import csv
 import math
 import time
 from datetime import datetime, timezone
@@ -42,6 +43,7 @@ parser.add_argument("--measure", action="store_true", help="Enable manual distan
 parser.add_argument("--calibration-width-mm", type=positive_float, help="Distance between calibration points horizontally")
 parser.add_argument("--calibration-height-mm", type=positive_float, help="Distance between calibration points vertically")
 parser.add_argument("--measurement-csv", default="measurements.csv", help="CSV file for measurements")
+parser.add_argument("--timing-csv", help="CSV file for per-frame timing data (for FPS/latency analysis)")
 parser.add_argument("--laser-port", help="Serial port of the servo/laser Arduino (e.g. /dev/ttyACM0); enables laser accuracy tests")
 parser.add_argument("--laser-csv", default="laser_tests.csv", help="CSV file for laser accuracy tests")
 parser.add_argument("--fixed-angle", type=int, help="Fixed-laser baseline: keep the servo at this angle (no killzone, no plant height) and log to --fixed-laser-csv")
@@ -64,6 +66,19 @@ source = int(source) if source.isdecimal() else source
 measurement = (ManualMeasurement(args.calibration_width_mm, args.calibration_height_mm,
                                  args.measurement_csv, source, args.laser_csv,
                                  args.fixed_laser_csv) if args.measure else None)
+
+# Open timing CSV file if requested
+timing_csv_file = None
+timing_csv_writer = None
+if args.timing_csv:
+    timing_csv_file = open(args.timing_csv, 'w', newline='')
+    timing_csv_writer = csv.DictWriter(timing_csv_file, fieldnames=[
+        'frame_number', 'timestamp_utc', 'time_capture_ms', 'time_safety_yolo_ms',
+        'time_plant_yolo_ms', 'time_weed_detection_ms', 'time_total_ms', 'fps'
+    ])
+    timing_csv_writer.writeheader()
+    print(f"Timing data will be logged to: {args.timing_csv}")
+
 if isinstance(source, int) or (isinstance(source, str) and source.startswith("/dev/")):
     cap = cv2.VideoCapture(source, cv2.CAP_V4L2)
     cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
@@ -208,6 +223,8 @@ while cap.isOpened():
         break
     frame_number += 1
     captured_at = datetime.now(timezone.utc)
+    
+    t_start_cycle = time.perf_counter()
 
     is_color = frame.ndim != 2
     if frame.ndim == 2:
@@ -218,9 +235,13 @@ while cap.isOpened():
 
     measurement_frame = frame.copy() if measurement else None
     start_time = time.time()
+    
+    t_capture = time.perf_counter()
 
     # --- SAFETY DETECTION (HUMANS AND ANIMALS) ---
     safety_results = safety_detector(frame, conf=0.5, verbose=False)[0]
+    t_safety_yolo = time.perf_counter()
+    
     danger_detected = False
     detected_entities = []
 
@@ -239,6 +260,7 @@ while cap.isOpened():
 
     # YOLO detection on the frame
     yolo_results = model(frame, conf=0.25, verbose=False)[0]
+    t_plant_yolo = time.perf_counter()
 
     potato_boxes = []
     for box in yolo_results.boxes:
@@ -278,6 +300,8 @@ while cap.isOpened():
 
     rectangles, weights = cv2.groupRectangles(
         rectangles, groupThreshold=1, eps=0.3)
+
+    t_weed_detection = time.perf_counter()
 
     # Control and targeting logic
     for rect in rectangles:
@@ -337,6 +361,29 @@ while cap.isOpened():
         cv2.putText(frame, "LASER TEST ARMED", (20, 75),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
 
+    # Calculate and log timing if requested
+    t_end_cycle = time.perf_counter()
+    t_cycle_total = t_end_cycle - t_start_cycle
+    fps = 1.0 / t_cycle_total if t_cycle_total > 0 else 0
+    
+    if timing_csv_writer:
+        time_capture_ms = (t_capture - t_start_cycle) * 1000
+        time_safety_yolo_ms = (t_safety_yolo - t_capture) * 1000
+        time_plant_yolo_ms = (t_plant_yolo - t_safety_yolo) * 1000
+        time_weed_detection_ms = (t_weed_detection - t_plant_yolo) * 1000
+        time_total_ms = t_cycle_total * 1000
+        
+        timing_csv_writer.writerow({
+            'frame_number': frame_number,
+            'timestamp_utc': captured_at.isoformat(),
+            'time_capture_ms': f"{time_capture_ms:.2f}",
+            'time_safety_yolo_ms': f"{time_safety_yolo_ms:.2f}",
+            'time_plant_yolo_ms': f"{time_plant_yolo_ms:.2f}",
+            'time_weed_detection_ms': f"{time_weed_detection_ms:.2f}",
+            'time_total_ms': f"{time_total_ms:.2f}",
+            'fps': f"{fps:.2f}"
+        })
+
     # Display the current video frame
     cv2.imshow('Real-time Weed Control', frame)
 
@@ -390,5 +437,9 @@ while cap.isOpened():
 
 if laser:
     laser.close()
+if timing_csv_file:
+    timing_csv_file.close()
+    if args.timing_csv:
+        print(f"\nTiming data saved to: {args.timing_csv}")
 cap.release()
 cv2.destroyAllWindows()

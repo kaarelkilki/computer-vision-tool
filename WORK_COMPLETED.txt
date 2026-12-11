@@ -1,0 +1,89 @@
+╔════════════════════════════════════════════════════════════════════════════╗
+║                     ✓ KATSETAMISE INFRASTRUKTUURI VALMIMINE                ║
+║                                                                            ║
+║  Loodud 6 uut Pythoni skripti ja dokumentatsioon kolme testi kategooriaks  ║
+╚════════════════════════════════════════════════════════════════════════════╝
+
+📊 LOODUD SKRIPTID:
+
+1. measure_fps_and_latency.py         (8 KB)
+   → Mõõdab FPS (nõue ≥ 25) ja viivituse jaotus etappide kaupa
+   → Väljund: fps_and_latency.csv + statistika
+
+2. measure_detection_quality.py        (8 KB)
+   → Interaktiivne tuvastamise vigade analüüs
+   → Testib uniform, harsh, dim valgust
+   → Väljund: detection_quality.csv
+
+3. measure_servo_movement.py           (5 KB)
+   → Servo reageerimisaja mõõtmine
+   → Väljund: servo_movement_times.csv
+
+4. verify_safety_mechanism.py          (7 KB)
+   → Käe tuvastuse ja E-stopi verifitseerimine
+   → Väljund: safety_verification.csv
+
+5. generate_table_4_1.py               (5 KB)
+   → Tabeli 4.1 genereerimine
+   → Väljund: table_4_1.csv ja table_4_1.md
+
+6. run_all_tests.py                    (6 KB)
+   → Automaatne juhtige kõikide testide jaoks
+   → Väljund: test_results/ kaust
+
+📚 DOKUMENTATSIOON:
+
+✓ TESTING_GUIDE.md         → Üksikasjalik juhis kolme katse kategooria jaoks
+✓ TESTING_SUMMARY.md       → Kokkuvõte failide ja nõuete kohta
+✓ CHANGES_SUMMARY.md       → Muudatuste dokumentatsioon
+✓ README.md                → Lisatud peatükk "🧪 Testing and Validation"
+
+🔧 MUUDATUSED OLEMASOLEVALE:
+
+✓ detect_video.py          → Lisatud --timing-csv viivituste logimiseks
+  - Impordi: csv moodul
+  - Argument: --timing-csv failnimi
+  - Timing mõõtmised iga kaadri jaoks
+  - CSV-faili salvestamine
+
+═════════════════════════════════════════════════════════════════════════════
+
+🚀 KASUTAMISE NÄITED:
+
+Näide 1: FPS mõõtmine
+  python measure_fps_and_latency.py --source video.mp4 --frames 100
+
+Näide 2: Tuvastamise kvaliteet (3 valgustingimust)
+  python measure_detection_quality.py --video uniform.mp4 --condition uniform
+  python measure_detection_quality.py --video harsh.mp4 --condition harsh
+  python measure_detection_quality.py --video dim.mp4 --condition dim
+  python generate_table_4_1.py --quality-csv quality.csv --fps-csv fps.csv
+
+Näide 3: Ohutusmoodul
+  python verify_safety_mechanism.py --laser-port /dev/ttyACM0 --video safety.mp4
+
+Näide 4: Automaatne juhtige (KÕIK TESTID KORRAGA)
+  python run_all_tests.py --video-uniform test_uniform.mp4 \
+      --video-harsh test_harsh.mp4 --video-dim test_dim.mp4 \
+      --video-safety test_safety.mp4 --laser-port /dev/ttyACM0
+
+═════════════════════════════════════════════════════════════════════════════
+
+📋 NÕUETE KONTROLLLISTED:
+
+Peatükk 4.3.2 (FPS ja viivitus):
+  ✓ FPS average ≥ 25 FPS?
+  ✓ Total latency average ≤ 100 ms?
+
+Peatükk 4.3.1 (Tuvastamise kvaliteet, Tabel 4.1):
+  ✓ Uniform valgus testitud?
+  ✓ Harsh light testitud?
+  ✓ Dim light testitud?
+  ✓ Vale-positiivsed/negatiivsed märgitud?
+
+Peatükk 4.3.4 (Ohutusmoodul):
+  ✓ Käe tuvastus: laser välja < 1 kaadri jooksul?
+  ✓ E-stop: laseri toide katkeb koheselt?
+  ✓ Taasalustamine: nõutakse uut lähtestamist?
+
+═════════════════════════════════════════════════════════════════════════════

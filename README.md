@@ -351,3 +351,153 @@ biological target error. The planar calibration assumes the points lie at the
 calibration height; extrapolation, plant height, motion and clicking can add
 error. The files do not establish latency, detection performance, camera
 height, or reliable compliance with a 2 mm requirement.
+
+---
+
+## 🧪 Testing and Validation (Chapter 4.3)
+
+This section describes how to measure system performance, detection quality, and safety mechanisms for the thesis evaluation.
+
+### Quick Start
+
+See [TESTING_GUIDE.md](TESTING_GUIDE.md) for detailed instructions. For automatic test execution:
+
+```bash
+.venv/bin/python run_all_tests.py \
+    --video-uniform test_uniform.mp4 \
+    --video-harsh test_harsh.mp4 \
+    --video-dim test_dim.mp4 \
+    --video-safety test_hand.mp4 \
+    --laser-port /dev/ttyACM0
+```
+
+### 1. FPS and System Latency (Chapter 4.3.2)
+
+Measure average, minimum, and maximum FPS (requirement: ≥ 25 FPS) and latency breakdown:
+
+```bash
+.venv/bin/python measure_fps_and_latency.py --source video.mp4 --frames 100 --csv fps_results.csv
+```
+
+**Output:**
+- Per-frame timing CSV with:
+  - Frame capture + preprocessing time
+  - Safety YOLO inference time
+  - Plant YOLO inference time
+  - Weed detection time
+  - Total cycle time and FPS
+- Console summary with mean/min/max statistics
+
+**Requirement verification:**
+- Average FPS ≥ 25 FPS? 
+- Average total latency ≤ 100 ms?
+
+**TensorRT optimization:** Use `--use-tensorrt` flag to test GPU-accelerated inference on Jetson:
+
+```bash
+.venv/bin/python measure_fps_and_latency.py --source video.mp4 --frames 100 \
+    --csv fps_tensorrt.csv --use-tensorrt
+```
+
+### 2. Detection Quality Under Different Lighting (Table 4.1, Chapter 4.3.1)
+
+Test weed detection accuracy under three lighting conditions and log errors:
+
+```bash
+# Uniform lighting
+.venv/bin/python measure_detection_quality.py --video test_uniform.mp4 \
+    --condition uniform --csv quality_results.csv
+
+# Harsh lighting / shadows
+.venv/bin/python measure_detection_quality.py --video test_harsh.mp4 \
+    --condition harsh --csv quality_results.csv
+
+# Dim lighting with optional IR/LED
+.venv/bin/python measure_detection_quality.py --video test_dim.mp4 \
+    --condition dim --csv quality_results.csv
+```
+
+**Interactive Analysis:**
+- **F** – Frame with false positive (soil/stone/shadow detected as weed)
+- **N** – Frame with false negative (missed weed)
+- **H** – Frame with correct hit (weed properly detected)
+- **q** – Exit and save results
+
+**Servo Movement Time Measurement:**
+
+```bash
+.venv/bin/python measure_servo_movement.py --laser-port /dev/ttyACM0 \
+    --csv servo_movement_times.csv
+```
+
+Measures servo response time for different angle changes. Use slow-motion video (240 FPS) or AR0234 camera (30 FPS) to verify physical timing.
+
+**Generate Table 4.1:**
+
+```bash
+.venv/bin/python generate_table_4_1.py --quality-csv quality_results.csv \
+    --fps-csv fps_results.csv --output-csv table_4_1.csv --output-md table_4_1.md
+```
+
+**Output Table Format:**
+
+| Valgustingimus | Keskmine FPS | Vale-positiivsed | Vale-negatiivsed | Kartuli tabamused |
+|---|---|---|---|---|
+| Ühtlane valgus | XX.X | X | X | X |
+| Teravad varjud | XX.X | X | X | X |
+| Hämar/lisavalgus | XX.X | X | X | X |
+
+### 3. Safety Mechanism Verification (Chapter 4.3.4)
+
+Verify that safety interlocks work correctly:
+
+```bash
+.venv/bin/python verify_safety_mechanism.py --laser-port /dev/ttyACM0 \
+    --video test_hand.mp4 --csv safety_verification.csv
+```
+
+**Tests Performed:**
+
+1. **Hand/Person Detection Safety:**
+   - Activate laser with **A** key
+   - Move hand into camera view
+   - Verify laser turns OFF within 1 frame
+
+2. **E-Stop Verification:**
+   - Activate laser with **A** key
+   - Press **E** to simulate E-stop
+   - Physically press E-stop button on Arduino
+   - Verify laser/servo power cuts immediately
+   - Confirm system requires re-initialization
+
+**Interactive Controls:**
+- **A** – Activate laser (servo angle 100)
+- **E** – Simulate E-stop (press physical E-stop after)
+- **q** – Exit
+
+**Expected Results:**
+- ✓ Laser turns off within 1 frame when safety entity detected
+- ✓ E-stop immediately cuts power to laser and servo
+- ✓ System requires explicit re-arm after E-stop release
+
+### Automated Testing Suite
+
+Run all three test categories and generate reports in one command:
+
+```bash
+.venv/bin/python run_all_tests.py \
+    --video-uniform test_uniform.mp4 \
+    --video-harsh test_harsh.mp4 \
+    --video-dim test_dim.mp4 \
+    --video-safety test_hand.mp4 \
+    --laser-port /dev/ttyACM0 \
+    --output-dir thesis_test_results
+```
+
+**Output Files:**
+- `fps_and_latency.csv` – Frame-by-frame timing data
+- `detection_quality.csv` – Error frame logs for each lighting condition
+- `servo_movement_times.csv` – Servo response times
+- `safety_verification.csv` – Safety test results
+- `table_4_1.csv` – Summary table (CSV format)
+- `table_4_1.md` – Summary table (Markdown for thesis)
