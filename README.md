@@ -463,8 +463,8 @@ Servo power may remain on after the script exits; stop and disconnect power if t
 Verify that safety interlocks work correctly:
 
 ```bash
-.venv/bin/python verify_safety_mechanism.py --laser-port /dev/USB0 \
-    --video test_hand.mp4 --csv safety_verification.csv
+.venv/bin/python verify_safety_mechanism.py --laser-port /dev/ttyUSB0 \
+    --video /dev/video0 --csv safety_verification.csv
 ```
 
 **Tests Performed:**
