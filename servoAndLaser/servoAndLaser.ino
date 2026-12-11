@@ -4,7 +4,6 @@ Servo laserServo;
 
 const int SERVO_PIN = 9;
 const int LASER_PIN = 7;
-const int ESTOP_PIN = 2; // NC-kontakt GND ja D2 vahel (vajutamisel läheb HIGH-ks)
 
 // Mehaanilised piirangud, et servo ei sõidaks üle serva
 const int MIN_ANGLE = 85;
@@ -21,23 +20,11 @@ unsigned long lastSweepTime = 0;
 int sweepStep = 0;
 
 void setLaser(bool turnOn) {
-  // Kui E-stop on aktiivne, hoiame laseri igal juhul väljas
-  if (digitalRead(ESTOP_PIN) == HIGH) {
-    digitalWrite(LASER_PIN, LOW);
-    return;
-  }
   digitalWrite(LASER_PIN, turnOn ? HIGH : LOW);
 }
 
 void moveAndAim(int angle, bool fireLaser) {
   int safeAngle = constrain(angle, MIN_ANGLE, MAX_ANGLE);
-
-  // Kui E-stop on all, kustuta laser ja ära lase laserit süüdata
-  if (digitalRead(ESTOP_PIN) == HIGH) {
-    setLaser(false);
-    laserServo.write(safeAngle);
-    return;
-  }
 
   // Liigutamise ajal hoiame laseri väljas, et joon ei tõmbaks üle vahepealsete punktide
   setLaser(false);
@@ -98,8 +85,6 @@ void setup() {
   pinMode(LASER_PIN, OUTPUT);
   digitalWrite(LASER_PIN, LOW);
 
-  pinMode(ESTOP_PIN, INPUT_PULLUP);
-
   laserServo.attach(SERVO_PIN);
   laserServo.write(CENTER_ANGLE);
   delay(500);
@@ -108,15 +93,7 @@ void setup() {
 }
 
 void loop() {
-  // 1. E-stop kontroll igal tsüklil
-  if (digitalRead(ESTOP_PIN) == HIGH) {
-    setLaser(false);
-    Serial.println("ESTOP_ACTIVE");
-    delay(150);
-    return;
-  }
-
-  // 2. Loe käske Serial Monitorist või Jetsonilt
+  // 1. Loe käske Serial Monitorist või Jetsonilt
   if (Serial.available() > 0) {
     String line = Serial.readStringUntil('\n');
     line.trim();
@@ -147,7 +124,7 @@ void loop() {
     }
   }
 
-  // 3. Kui automaatne testrežiim on sees, käia servot
+  // 2. Kui automaatne testrežiim on sees, käia servot
   if (autoTestMode) {
     runServoTestSweep();
   }
