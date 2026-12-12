@@ -21,7 +21,7 @@ Then manually count errors frame-by-frame using the interactive view.
 
 import argparse
 import csv
-import time
+import os
 from datetime import datetime, timezone
 import cv2
 import numpy as np
@@ -31,7 +31,7 @@ from ultralytics import YOLO
 parser = argparse.ArgumentParser(
     description="Measure detection quality under different lighting conditions."
 )
-parser.add_argument("--video", required=True, help="Video file to analyze")
+parser.add_argument("--video", required=True, help="Video file, camera index, or camera device")
 parser.add_argument("--condition", required=True, choices=["uniform", "harsh", "dim"],
                     help="Lighting condition")
 parser.add_argument("--csv", default="detection_quality.csv", help="CSV file to store results")
@@ -46,7 +46,9 @@ PROTECTED_ENTITIES = {
     'elephant', 'bear', 'zebra', 'giraffe', 'teddy bear'
 }
 
-cap = cv2.VideoCapture(args.video)
+source = int(args.video) if args.video.isdecimal() else args.video
+live_camera = isinstance(source, int) or os.path.realpath(args.video).startswith("/dev/video")
+cap = cv2.VideoCapture(source)
 if not cap.isOpened():
     raise SystemExit(f"Error: Could not open video {args.video!r}.")
 
@@ -61,26 +63,27 @@ print("Instructions:")
 print("  - 'F' key: Frame with FALSE POSITIVE (soil/stone/shadow as weed)")
 print("  - 'N' key: Frame with FALSE NEGATIVE (missed weed)")
 print("  - 'H' key: Frame with weed (HIT - correctly detected as target)")
-print("  - 'q' key: Exit and save results")
-print("\nNote: This is a visual analysis tool. Count errors manually.")
+print("  - Select any combination of F, N and H in the image window.")
+print("  - Enter: submit the frame (also accepts no labels)")
+print("  - 'q': cancel without saving")
+print("\nReview 50 frames; only completed reviews are saved.")
 
 frame_number = 0
-frame_rate = cap.get(cv2.CAP_PROP_FPS) or 30
-frame_duration_ms = 1000 / frame_rate
-
-results = []
+capture_error = None
+cancelled = False
 error_frames = {
     "false_positive": [],
     "false_negative": [],
     "hit": []
 }
 
-while cap.isOpened():
+while frame_number < 50:
     ret, frame = cap.read()
     if not ret:
+        capture_error = "Could not read the next frame before completing the review."
         break
 
-    frame_number += 1
+    current_frame = frame_number + 1
 
     # Convert to color if monochrome
     if frame.ndim == 2:
@@ -157,34 +160,55 @@ while cap.isOpened():
         cv2.putText(frame, "POTATO", (x1, y1-5), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 0), 2)
 
     # Display frame info
-    frame_time = frame_number * frame_duration_ms
-    minutes = int(frame_time // 60000)
-    seconds = int((frame_time % 60000) // 1000)
-    cv2.putText(frame, f"Frame {frame_number} ({minutes:02d}:{seconds:02d})",
+    cv2.putText(frame, f"Frame {current_frame}/50",
                 (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
     cv2.putText(frame, f"Weeds: {len(weed_centres)}, Potatoes: {len(potato_boxes)}",
                 (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
 
-    cv2.putText(frame, "F=FalsePos, N=FalseNeg, H=Hit, q=quit",
-                (10, frame.shape[0] - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1)
-
-    cv2.imshow("Detection Quality Analysis", frame)
-
-    key = cv2.waitKey(1) & 0xFF
-    if key == ord('q'):
+    selected = set()
+    while True:
+        display = frame.copy()
+        cv2.putText(display, "F/N/H: toggle  Enter: next  Q: cancel",
+                    (10, display.shape[0] - 30), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5, (200, 200, 200), 1)
+        cv2.putText(display, f"Selected: {' '.join(sorted(selected)) or 'none'}",
+                    (10, display.shape[0] - 10), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5, (200, 200, 200), 1)
+        cv2.imshow("Detection Quality Analysis", display)
+        key = cv2.waitKey(10) & 0xFF
+        if key in (ord('q'), ord('Q')):
+            cancelled = True
+            break
+        if key in (10, 13):
+            for label, result in (('f', "false_positive"), ('n', "false_negative"), ('h', "hit")):
+                if label in selected:
+                    error_frames[result].append(current_frame)
+            frame_number += 1
+            print(f"Frame {frame_number}/50 recorded: {' '.join(sorted(selected)) or 'none'}")
+            break
+        if key != 255:
+            label = chr(key).lower()
+            if label in ('f', 'n', 'h'):
+                if label in selected:
+                    selected.remove(label)
+                else:
+                    selected.add(label)
+            elif key != ord(' '):
+                print("Use F, N, H, Enter, or Q in the image window.")
+        if live_camera and not cap.grab():
+            capture_error = "Camera stopped delivering frames during the review."
+            break
+    if cancelled or capture_error:
         break
-    elif key == ord('f'):
-        error_frames["false_positive"].append(frame_number)
-        print(f"Frame {frame_number}: FALSE POSITIVE recorded")
-    elif key == ord('n'):
-        error_frames["false_negative"].append(frame_number)
-        print(f"Frame {frame_number}: FALSE NEGATIVE recorded")
-    elif key == ord('h'):
-        error_frames["hit"].append(frame_number)
-        print(f"Frame {frame_number}: HIT recorded")
 
 cap.release()
 cv2.destroyAllWindows()
+
+if capture_error:
+    raise SystemExit(f"Error: {capture_error} Review not saved.")
+if cancelled:
+    print(f"Review cancelled after {frame_number}/50 frames; nothing saved.")
+    raise SystemExit(0)
 
 # Count errors
 total_false_positives = len(error_frames["false_positive"])
@@ -229,11 +253,12 @@ print("DETECTION QUALITY RESULTS")
 print("=" * 60)
 print(f"Video: {args.video}")
 print(f"Condition: {args.condition}")
+print(f"Frames reviewed: {frame_number}")
 print(f"\nFalse Positives: {total_false_positives} frames")
 print(f"  Frames: {error_frames['false_positive']}")
 print(f"\nFalse Negatives: {total_false_negatives} frames")
 print(f"  Frames: {error_frames['false_negative']}")
 print(f"\nHits: {total_hits} frames")
-print(f"\nTotal Errors: {total_errors} frames")
+print(f"\nTotal Error Labels: {total_errors}")
 print(f"\nResults appended to: {args.csv}")
 print("=" * 60)

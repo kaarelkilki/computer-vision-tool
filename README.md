@@ -405,23 +405,33 @@ Test weed detection accuracy under three lighting conditions and log errors:
 
 ```bash
 # Uniform lighting
-.venv/bin/python measure_detection_quality.py --video 0 \
+.venv/bin/python measure_detection_quality.py --video /dev/video0 \
     --condition uniform --csv quality_results.csv
 
 # Harsh lighting / shadows
-.venv/bin/python measure_detection_quality.py --video 0 \
+.venv/bin/python measure_detection_quality.py --video /dev/video0 \
     --condition harsh --csv quality_results.csv
 
 # Dim lighting with optional IR/LED
-.venv/bin/python measure_detection_quality.py --video 0 \
+.venv/bin/python measure_detection_quality.py --video /dev/video0 \
     --condition dim --csv quality_results.csv
 ```
 
 **Interactive Analysis:**
-- **F** – Frame with false positive (soil/stone/shadow detected as weed)
-- **N** – Frame with false negative (missed weed)
-- **H** – Frame with correct hit (weed properly detected)
-- **q** – Exit and save results
+- Each frame stays frozen until reviewed. With the image window focused, select
+  any combination of **F** (false positive), **N** (false negative), and
+  **H** (correct hit). Press a selected key again to deselect it.
+- Press **Enter** to record the selected labels and show the next frame. Press
+  Enter without labels for a frame with none of these outcomes.
+- The review ends and appends its results after **50 frames**. Press **Q** to
+  cancel without saving; a run interrupted before 50 frames is not saved.
+- The recorded frame numbers are review sequence numbers, not camera or video
+  timestamps. For a live camera, capture continues while the image is frozen
+  so the next review uses a recent frame. For a video file, frames are reviewed
+  in sequence. Existing CSV rows from older runs may represent fewer than 50 frames.
+- These are counts of frames with each label, not counts of individual objects.
+  `total_errors` adds the F and N counts, so a frame labeled with both is
+  counted twice in that total.
 
 **Servo Movement Time Measurement:**
 
