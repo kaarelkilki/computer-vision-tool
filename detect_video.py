@@ -131,16 +131,43 @@ def grab_fresh_frame(seconds):
     return frame
 
 
+def protected_entities_in(frame):
+    """Return the protected labels (people, animals) the safety model sees in the frame."""
+    results = safety_detector(frame, conf=0.5, verbose=False)[0]
+    found = {safety_detector.names[int(box.cls[0])] for box in results.boxes}
+    return sorted(label for label in found if label.lower() in PROTECTED_ENTITIES)
+
+
+def area_is_clear():
+    """Check a fresh frame before the laser is switched on during calibration."""
+    frame = grab_fresh_frame(0.2)
+    if frame is None:
+        return False
+    found = protected_entities_in(frame)
+    if found:
+        print(f"Calibration blocked: {', '.join(found)} detected. Clear the area and try again.")
+    return not found
+
+
 def find_killzone():
     """Fire the laser at several servo angles and click each spot to fit the killzone line."""
     samples = []
+    if not area_is_clear():
+        return None
     try:
         for angle in sweep_angles:
+            if not area_is_clear():
+                print("Killzone setup cancelled.")
+                return None
             angle = laser.aim(angle, True)
             frozen = grab_fresh_frame(args.settle_seconds)
             if frozen is None:
                 break
             laser.laser_off()
+            found = protected_entities_in(frozen)
+            if found:
+                print(f"Killzone setup cancelled: {', '.join(found)} detected while the laser was on.")
+                return None
             points = select_points(
                 frozen, [f"Click the laser spot at servo angle {angle}"])
             if points is None:
@@ -177,12 +204,18 @@ def ask_plant_height_mm():
 
 def find_fixed_spot():
     """Fire the laser at the fixed angle once and click where the spot lands."""
+    if not area_is_clear():
+        return None
     try:
         laser.aim(args.fixed_angle, True)
         frozen = grab_fresh_frame(args.settle_seconds)
     finally:
         laser.laser_off()
     if frozen is None:
+        return None
+    found = protected_entities_in(frozen)
+    if found:
+        print(f"Fixed spot setup cancelled: {', '.join(found)} detected while the laser was on.")
         return None
     points = select_points(
         frozen, ["Click the laser spot (fixed killzone point)"])
