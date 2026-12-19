@@ -399,6 +399,31 @@ Measure average, minimum, and maximum FPS (requirement: ≥ 25 FPS) and latency 
     --csv fps_tensorrt.csv --use-tensorrt
 ```
 
+Measure several camera resolutions in one run with `--resolutions`:
+
+```bash
+.venv/bin/python measure_fps_and_latency.py --source 0 \
+    --resolutions 640x480,1280x720,1920x1200 \
+    --frames 100 --csv fps_tensorrt_resolutions.csv --use-tensorrt
+```
+
+The script processes 100 frames at each resolution and writes all results to one
+CSV, with a separate summary for each resolution. A camera may not support every
+requested resolution; check the actual input resolution reported in the console
+and recorded per frame in the CSV. For video files, use a recording made at the
+desired resolution: files are measured at their native resolution. FPS includes
+frame reading/decoding as well as pipeline processing.
+
+Generate the resolution comparison figure from the CSV:
+
+```bash
+.venv/bin/python generate_resolution_comparison.py
+```
+
+The figure is saved as `plots/fps_resolution_comparison.png`. It excludes the
+first frame at each resolution to avoid startup/warm-up time skewing the
+comparison.
+
 ### 2. Detection Quality Under Different Lighting (Table 4.1, Chapter 4.3.1)
 
 Test weed detection accuracy under three lighting conditions and log errors:

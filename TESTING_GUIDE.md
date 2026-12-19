@@ -20,13 +20,34 @@ python measure_fps_and_latency.py --source video.mp4 --frames 100 --csv fps_fp32
 
 # TensorRT mudel (kiirne, TensorRT kasutades GPU-d)
 python measure_fps_and_latency.py --source video.mp4 --frames 100 --csv fps_tensorrt.csv --use-tensorrt
+
+# Kõigi kolme resolutsiooni mõõtmine ühe käivitusega (100 kaadrit iga resolutsiooni kohta)
+python measure_fps_and_latency.py --source 0 \
+  --resolutions 640x480,1280x720,1920x1200 --frames 100 \
+  --csv fps_tensorrt_resolutions.csv --use-tensorrt
 ```
+
+`--frames` näitab iga resolutsiooni kohta töödeldavate kaadrite arvu. Tulemused
+kirjutatakse ühte CSV-faili ja konsoolis kuvatakse eraldi kokkuvõte iga
+resolutsiooni kohta. Kaameradraiver ei pruugi kõiki küsitud resolutsioone toetada,
+seega kontrolli väljundist tegelikku sisendresolutsiooni. Videofaili puhul kasuta
+soovitud resolutsiooniga algset salvestist; fail mõõdetakse loomulikus
+resolutsioonis. FPS-i mõõtmine sisaldab ka kaadri lugemist/dekodeerimist.
+CSV-faili igal real on kirjas küsitud ja tegelik resolutsioon.
+
+Joonise genereerimiseks:
+```bash
+python generate_resolution_comparison.py
+```
+Joonis salvestatakse faili `plots/fps_resolution_comparison.png`. Esimene kaader
+jäetakse igast resolutsioonist välja, sest see sisaldab mudeli käivituse mõju.
 
 ### Tulemused
 CSV-fail sisaldab iga kaadri kohta:
 - FPS
 - Iga etapi viivitus millisekundites
 - Kokku viivitus
+- Kaadri laius ja kõrgus
 
 Statiştika (mean, min, max) on välja trükitud konsooli lõpus.
 
